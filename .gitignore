@@ -1,0 +1,44 @@
+# ── Android Studio / IntelliJ ─────────────────────────────────────────────────
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# ── Gradle ────────────────────────────────────────────────────────────────────
+.gradle/
+build/
+app/build/
+**/build/
+
+# ── Fichiers locaux (ne pas partager) ─────────────────────────────────────────
+local.properties
+gradle.properties
+
+# ── Clés et secrets (NE JAMAIS commiter) ──────────────────────────────────────
+google-services.json
+*.keystore
+*.jks
+key.properties
+
+# ── APK / AAB générés ─────────────────────────────────────────────────────────
+*.apk
+*.aab
+*.ap_
+
+# ── Logs et fichiers temporaires ──────────────────────────────────────────────
+*.log
+captures/
+.externalNativeBuild/
+.cxx/
+
+# ── OS ────────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── NDK / CMake ───────────────────────────────────────────────────────────────
+*.so
+obj/
+
+# ── Kotlin ────────────────────────────────────────────────────────────────────
+kotlin-build/
