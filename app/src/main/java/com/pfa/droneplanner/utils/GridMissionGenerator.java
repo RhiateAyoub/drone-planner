@@ -12,7 +12,7 @@ import dji.common.mission.waypoint.Waypoint;
 
 public class GridMissionGenerator {
 
-    public static final int MAX_WAYPOINTS = 99; // limite SDK DJI
+    public static final int MAX_WAYPOINTS = 2000;
 
     /**
      * Génère une grille de vol en serpentin (boustrophédon) à partir

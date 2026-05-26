@@ -10,13 +10,16 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
-import com.google.android.gms.maps.model.LatLng;
+import com.pfa.droneplanner.utils.GeoJsonParser;
 import com.pfa.droneplanner.utils.GridMissionGenerator;
+
+import com.google.android.gms.maps.model.LatLng;
 
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import dji.common.error.DJIError;
@@ -39,9 +42,13 @@ public class MissionActivity extends AppCompatActivity {
     private ScrollView scrollView;
     private Button btnUpload;
     private Button btnStop;
+    private Button btnSimulate;
 
-    private List<Waypoint> waypoints;
-    private int totalWaypoints = 0;
+    // Toutes les missions segmentées
+    private List<List<Waypoint>> allMissions = new ArrayList<>();
+    private int currentMissionIndex = 0;
+    private int totalWaypointsAll = 0;
+
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Override
@@ -52,52 +59,87 @@ public class MissionActivity extends AppCompatActivity {
         tvLogs    = findViewById(R.id.tv_logs);
         tvStatus  = findViewById(R.id.tv_status);
         scrollView = findViewById(R.id.scroll_logs);
-        btnUpload = findViewById(R.id.btn_upload_start);
-        btnStop   = findViewById(R.id.btn_stop);
+        btnUpload  = findViewById(R.id.btn_upload_start);
+        btnStop    = findViewById(R.id.btn_stop);
+        btnSimulate = findViewById(R.id.btn_simulate);
 
-        waypoints = MissionDataHolder.getInstance().getWaypoints();
-        totalWaypoints = waypoints.size();
+        // Récupérer TOUS les waypoints et segmenter en missions de 99
+        List<Waypoint> allWaypoints = MissionDataHolder.getInstance().getWaypoints();
+        allMissions = segmentMissions(allWaypoints, 99);
+        totalWaypointsAll = allWaypoints.size();
+        currentMissionIndex = 0;
 
-        tvStatus.setText("Prêt — " + totalWaypoints + " waypoints chargés");
-        log("Mission chargée : " + totalWaypoints + " waypoints");
+        log("Zone Sidi Maafa — " + totalWaypointsAll + " waypoints totaux");
+        log("Segmenté en " + allMissions.size() + " missions de 99 WP max");
         log("Altitude : 80m | Vitesse : 8 m/s | Overlap : 80% / 70%");
         log("──────────────────────────────");
+        updateStatusHeader();
 
-        btnUpload.setOnClickListener(v -> uploadAndStart());
+        btnUpload.setOnClickListener(v -> uploadAndStartCurrentMission());
         btnStop.setOnClickListener(v -> stopMission());
+        btnSimulate.setOnClickListener(v -> startMockSimulation());
+        btnStop.setEnabled(false);
 
-        // Enregistrer le listener de progression
-        getOperator().addListener(missionListener);
+        if (getOperator() != null) {
+            getOperator().addListener(missionListener);
+        }
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        getOperator().removeListener(missionListener);
+        if (getOperator() != null) {
+            getOperator().removeListener(missionListener);
+        }
+    }
+
+    // ─── Segmentation ────────────────────────────────────────────────────────
+
+    private List<List<Waypoint>> segmentMissions(List<Waypoint> all, int chunkSize) {
+        List<List<Waypoint>> segments = new ArrayList<>();
+        for (int i = 0; i < all.size(); i += chunkSize) {
+            int end = Math.min(i + chunkSize, all.size());
+            segments.add(new ArrayList<>(all.subList(i, end)));
+        }
+        return segments;
+    }
+
+    private void updateStatusHeader() {
+        String status = "Mission " + (currentMissionIndex + 1) +
+                "/" + allMissions.size() +
+                " — " + allMissions.get(currentMissionIndex).size() + " WP";
+        tvStatus.setText(status);
     }
 
     // ─── Opérateur DJI ───────────────────────────────────────────────────────
 
     private WaypointMissionOperator getOperator() {
-        return DJISDKManager.getInstance()
-                .getMissionControl()
-                .getWaypointMissionOperator();
+        try {
+            return DJISDKManager.getInstance()
+                    .getMissionControl()
+                    .getWaypointMissionOperator();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
-    // ─── Upload + démarrage ──────────────────────────────────────────────────
+    // ─── Upload + démarrage mission courante ─────────────────────────────────
 
-    private void uploadAndStart() {
-        if (waypoints == null || waypoints.isEmpty()) {
-            Toast.makeText(this, "Aucun waypoint chargé", Toast.LENGTH_SHORT).show();
+    private void uploadAndStartCurrentMission() {
+        if (getOperator() == null) {
+            log("✗ SDK DJI non initialisé — utilisez le mode simulation");
             return;
         }
 
+        List<Waypoint> currentWaypoints = allMissions.get(currentMissionIndex);
         btnUpload.setEnabled(false);
-        log("Construction de la mission...");
+        log("▶ Mission " + (currentMissionIndex + 1) + "/" + allMissions.size() +
+                " — " + currentWaypoints.size() + " waypoints");
+        log("Construction...");
 
         WaypointMission mission = new WaypointMission.Builder()
-                .waypointList(waypoints)
-                .waypointCount(waypoints.size())
+                .waypointList(currentWaypoints)
+                .waypointCount(currentWaypoints.size())
                 .autoFlightSpeed(8f)
                 .maxFlightSpeed(12f)
                 .setExitMissionOnRCSignalLostEnabled(false)
@@ -106,80 +148,144 @@ public class MissionActivity extends AppCompatActivity {
                 .flightPathMode(WaypointMissionFlightPathMode.NORMAL)
                 .build();
 
-        // Validation locale
         DJIError validationError = getOperator().loadMission(mission);
         if (validationError != null) {
             log("✗ Validation échouée : " + validationError.getDescription());
             btnUpload.setEnabled(true);
             return;
         }
-        log("✓ Mission validée localement");
-        tvStatus.setText("Upload en cours...");
+        log("✓ Mission validée");
 
-        // Upload vers le drone / simulateur
         getOperator().uploadMission(uploadError -> {
             if (uploadError == null) {
-                log("✓ Mission uploadée avec succès");
-                log("Démarrage de la mission...");
-                mainHandler.post(() -> tvStatus.setText("Mission uploadée — démarrage..."));
-
+                log("✓ Uploadée — démarrage...");
                 getOperator().startMission(startError -> {
                     if (startError == null) {
                         log("✓ Mission démarrée !");
                         mainHandler.post(() -> {
-                            tvStatus.setText("Mission en cours...");
+                            updateStatusHeader();
                             btnStop.setEnabled(true);
                         });
                     } else {
                         log("✗ Démarrage échoué : " + startError.getDescription());
-                        mainHandler.post(() -> {
-                            tvStatus.setText("Erreur démarrage");
-                            btnUpload.setEnabled(true);
-                        });
+                        mainHandler.post(() -> btnUpload.setEnabled(true));
                     }
                 });
             } else {
                 log("✗ Upload échoué : " + uploadError.getDescription());
-                mainHandler.post(() -> {
-                    tvStatus.setText("Erreur upload");
-                    btnUpload.setEnabled(true);
-                });
+                mainHandler.post(() -> btnUpload.setEnabled(true));
             }
         });
     }
 
-    // ─── Arrêt mission ───────────────────────────────────────────────────────
+    // ─── Passage à la mission suivante ───────────────────────────────────────
+
+    private void goToNextMission() {
+        currentMissionIndex++;
+        if (currentMissionIndex < allMissions.size()) {
+            log("──────────────────────────────");
+            log("Prêt pour mission " + (currentMissionIndex + 1) +
+                    "/" + allMissions.size());
+            log("Ramenez le drone, rechargez si besoin, puis appuyez sur Upload.");
+            mainHandler.post(() -> {
+                updateStatusHeader();
+                btnUpload.setEnabled(true);
+                btnStop.setEnabled(false);
+            });
+        } else {
+            log("──────────────────────────────");
+            log("✅ Toutes les missions terminées !");
+            log("Zone Sidi Maafa couverte intégralement.");
+            log(exportGeoJSON());
+            mainHandler.post(() -> {
+                tvStatus.setText("Zone complète ✅");
+                btnUpload.setEnabled(false);
+                btnStop.setEnabled(false);
+            });
+        }
+    }
+
+    // ─── Arrêt ───────────────────────────────────────────────────────────────
 
     private void stopMission() {
+        if (getOperator() == null) return;
         getOperator().stopMission(error -> {
             if (error == null) {
-                log("⏹ Mission arrêtée manuellement");
+                log("⏹ Mission arrêtée");
                 mainHandler.post(() -> {
-                    tvStatus.setText("Mission arrêtée");
+                    tvStatus.setText("Arrêtée");
                     btnStop.setEnabled(false);
                     btnUpload.setEnabled(true);
                 });
             } else {
-                log("✗ Impossible d'arrêter : " + error.getDescription());
+                log("✗ Stop échoué : " + error.getDescription());
             }
         });
     }
 
-    // ─── Listener progression mission ────────────────────────────────────────
+    // ─── Simulation locale (sans drone) ──────────────────────────────────────
+
+    private void startMockSimulation() {
+        btnSimulate.setEnabled(false);
+        btnUpload.setEnabled(false);
+
+        // Simuler toutes les missions séquentiellement
+        simulateMission(0);
+    }
+
+    private void simulateMission(int missionIndex) {
+        if (missionIndex >= allMissions.size()) {
+            log("✅ Simulation complète — toutes les missions terminées !");
+            log(exportGeoJSON());
+            mainHandler.post(() -> {
+                tvStatus.setText("Simulation complète ✅");
+                btnSimulate.setEnabled(true);
+            });
+            return;
+        }
+
+        List<Waypoint> current = allMissions.get(missionIndex);
+        log("──────────────────────────────");
+        log("⚡ Simulation mission " + (missionIndex + 1) + "/" + allMissions.size() +
+                " — " + current.size() + " WP");
+        mainHandler.post(() ->
+                tvStatus.setText("Sim " + (missionIndex + 1) + "/" + allMissions.size()));
+
+        final int[] wpIndex = {0};
+        Runnable step = new Runnable() {
+            @Override
+            public void run() {
+                if (wpIndex[0] >= current.size()) {
+                    log("✓ Mission " + (missionIndex + 1) + " simulée");
+                    // Passer à la mission suivante après 1 seconde
+                    mainHandler.postDelayed(() -> simulateMission(missionIndex + 1), 1000);
+                    return;
+                }
+                Waypoint wp = current.get(wpIndex[0]);
+                log("📍 WP " + wpIndex[0] + "/" + (current.size() - 1) +
+                        " — " + String.format("%.5f", wp.coordinate.getLatitude()) +
+                        ", " + String.format("%.5f", wp.coordinate.getLongitude()));
+                mainHandler.post(() ->
+                        tvStatus.setText("M" + (missionIndex + 1) +
+                                " WP " + wpIndex[0] + "/" + (current.size() - 1)));
+                wpIndex[0]++;
+                mainHandler.postDelayed(this, 120); // 120ms par WP
+            }
+        };
+        mainHandler.postDelayed(step, 300);
+    }
+
+    // ─── Listener DJI ────────────────────────────────────────────────────────
 
     private final WaypointMissionOperatorListener missionListener =
             new WaypointMissionOperatorListener() {
-
                 @Override
-                public void onDownloadUpdate(WaypointMissionDownloadEvent event) {
-                    // Non utilisé ici
-                }
+                public void onDownloadUpdate(WaypointMissionDownloadEvent event) {}
 
                 @Override
                 public void onUploadUpdate(WaypointMissionUploadEvent event) {
                     if (event.getProgress() != null) {
-                        int sent = event.getProgress().uploadedWaypointIndex + 1;
-                        log("Upload WP " + sent + "/" + totalWaypoints);
+                        log("Upload WP " + (event.getProgress().uploadedWaypointIndex + 1));
                     }
                 }
 
@@ -190,30 +296,24 @@ public class MissionActivity extends AppCompatActivity {
 
                 @Override
                 public void onExecutionUpdate(WaypointMissionExecutionEvent event) {
-                    if (event.getProgress() != null) {
+                    if (event.getProgress() != null && event.getProgress().isWaypointReached) {
                         int current = event.getProgress().targetWaypointIndex;
-                        boolean isReached = event.getProgress().isWaypointReached;
-                        if (isReached) {
-                            log("📍 Waypoint " + current + "/" + (totalWaypoints - 1) + " atteint");
-                            mainHandler.post(() ->
-                                    tvStatus.setText("WP " + current + "/" + (totalWaypoints - 1)));
-                        }
+                        log("📍 WP " + current + " atteint");
+                        mainHandler.post(() ->
+                                tvStatus.setText("WP " + current + "/" +
+                                        (allMissions.get(currentMissionIndex).size() - 1)));
                     }
                 }
 
                 @Override
                 public void onExecutionFinish(DJIError error) {
                     if (error == null) {
-                        log("✅ Mission terminée avec succès !");
-                        log(exportGeoJSON());
+                        log("✓ Mission " + (currentMissionIndex + 1) + " terminée");
+                        goToNextMission();
                     } else {
-                        log("✗ Mission terminée avec erreur : " + error.getDescription());
+                        log("✗ Erreur : " + error.getDescription());
+                        mainHandler.post(() -> btnUpload.setEnabled(true));
                     }
-                    mainHandler.post(() -> {
-                        tvStatus.setText(error == null ? "Mission terminée ✅" : "Erreur mission");
-                        btnStop.setEnabled(false);
-                        btnUpload.setEnabled(true);
-                    });
                 }
             };
 
@@ -222,35 +322,36 @@ public class MissionActivity extends AppCompatActivity {
     private String exportGeoJSON() {
         try {
             JSONArray features = new JSONArray();
-            for (int i = 0; i < waypoints.size(); i++) {
-                Waypoint wp = waypoints.get(i);
-                JSONObject geometry = new JSONObject();
-                geometry.put("type", "Point");
-                JSONArray coords = new JSONArray();
-                coords.put(wp.coordinate.getLongitude());
-                coords.put(wp.coordinate.getLatitude());
-                geometry.put("coordinates", coords);
+            int globalIndex = 0;
+            for (int m = 0; m < allMissions.size(); m++) {
+                for (Waypoint wp : allMissions.get(m)) {
+                    JSONObject geometry = new JSONObject();
+                    geometry.put("type", "Point");
+                    JSONArray coords = new JSONArray();
+                    coords.put(wp.coordinate.getLongitude());
+                    coords.put(wp.coordinate.getLatitude());
+                    geometry.put("coordinates", coords);
 
-                JSONObject properties = new JSONObject();
-                properties.put("index", i);
-                properties.put("altitude", wp.altitude);
+                    JSONObject props = new JSONObject();
+                    props.put("index", globalIndex++);
+                    props.put("mission", m + 1);
+                    props.put("altitude", wp.altitude);
 
-                JSONObject feature = new JSONObject();
-                feature.put("type", "Feature");
-                feature.put("geometry", geometry);
-                feature.put("properties", properties);
-                features.put(feature);
+                    JSONObject feature = new JSONObject();
+                    feature.put("type", "Feature");
+                    feature.put("geometry", geometry);
+                    feature.put("properties", props);
+                    features.put(feature);
+                }
             }
             JSONObject fc = new JSONObject();
             fc.put("type", "FeatureCollection");
             fc.put("features", features);
-            return "── GeoJSON export ──\n" + fc.toString(2);
+            return "── GeoJSON (" + globalIndex + " WP) ──\n" + fc.toString(2);
         } catch (JSONException e) {
-            return "Erreur export GeoJSON : " + e.getMessage();
+            return "Erreur GeoJSON : " + e.getMessage();
         }
     }
-
-    // ─── Utilitaire log ──────────────────────────────────────────────────────
 
     private void log(String message) {
         mainHandler.post(() -> {
