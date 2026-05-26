@@ -51,6 +51,8 @@ public class MissionActivity extends AppCompatActivity {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
+    private volatile boolean simulationStopped = false;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -208,6 +210,20 @@ public class MissionActivity extends AppCompatActivity {
     // ─── Arrêt ───────────────────────────────────────────────────────────────
 
     private void stopMission() {
+        // Arrêt simulation
+        if (!simulationStopped) {
+            simulationStopped = true;
+            log("⏹ Simulation arrêtée manuellement");
+            mainHandler.post(() -> {
+                tvStatus.setText("Simulation arrêtée");
+                btnStop.setEnabled(false);
+                btnSimulate.setEnabled(true);
+                btnUpload.setEnabled(true);
+            });
+            return;
+        }
+
+        // Arrêt drone réel
         if (getOperator() == null) return;
         getOperator().stopMission(error -> {
             if (error == null) {
@@ -226,20 +242,23 @@ public class MissionActivity extends AppCompatActivity {
     // ─── Simulation locale (sans drone) ──────────────────────────────────────
 
     private void startMockSimulation() {
+        simulationStopped = false;
         btnSimulate.setEnabled(false);
         btnUpload.setEnabled(false);
-
-        // Simuler toutes les missions séquentiellement
+        btnStop.setEnabled(true); // ← activer Stop dès le début
         simulateMission(0);
     }
 
     private void simulateMission(int missionIndex) {
+        if (simulationStopped) return; // ← sortir si arrêté
+
         if (missionIndex >= allMissions.size()) {
             log("✅ Simulation complète — toutes les missions terminées !");
             log(exportGeoJSON());
             mainHandler.post(() -> {
                 tvStatus.setText("Simulation complète ✅");
                 btnSimulate.setEnabled(true);
+                btnStop.setEnabled(false);
             });
             return;
         }
@@ -255,10 +274,12 @@ public class MissionActivity extends AppCompatActivity {
         Runnable step = new Runnable() {
             @Override
             public void run() {
+                if (simulationStopped) return; // ← vérifier à chaque WP
+
                 if (wpIndex[0] >= current.size()) {
                     log("✓ Mission " + (missionIndex + 1) + " simulée");
-                    // Passer à la mission suivante après 1 seconde
-                    mainHandler.postDelayed(() -> simulateMission(missionIndex + 1), 1000);
+                    mainHandler.postDelayed(
+                            () -> simulateMission(missionIndex + 1), 1000);
                     return;
                 }
                 Waypoint wp = current.get(wpIndex[0]);
@@ -269,7 +290,7 @@ public class MissionActivity extends AppCompatActivity {
                         tvStatus.setText("M" + (missionIndex + 1) +
                                 " WP " + wpIndex[0] + "/" + (current.size() - 1)));
                 wpIndex[0]++;
-                mainHandler.postDelayed(this, 120); // 120ms par WP
+                mainHandler.postDelayed(this, 120);
             }
         };
         mainHandler.postDelayed(step, 300);
