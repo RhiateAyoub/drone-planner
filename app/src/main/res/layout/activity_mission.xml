@@ -3,63 +3,225 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:fitsSystemWindows="true"
-    android:padding="16dp">
-
-    <TextView
-        android:id="@+id/tv_status"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="En attente..."
-        android:textSize="16sp"
-        android:textStyle="bold"
-        android:paddingBottom="8dp"/>
+    android:fitsSystemWindows="true">
 
     <ScrollView
-        android:id="@+id/scroll_logs"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:background="#F5F5F5"
-        android:padding="8dp">
+        android:layout_weight="1">
 
-        <TextView
-            android:id="@+id/tv_logs"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:textSize="11sp"/>
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:id="@+id/tv_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="En attente..."
+                android:textSize="16sp"
+                android:textStyle="bold"
+                android:paddingBottom="8dp"/>
+
+            <!-- ═══════════════ Panel télémétrie temps réel ═══════════════ -->
+            <LinearLayout
+                android:id="@+id/panel_telemetry"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="#1A237E"
+                android:padding="10dp"
+                android:layout_marginBottom="8dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="📡 TÉLÉMÉTRIE DRONE"
+                    android:textColor="@android:color/white"
+                    android:textStyle="bold"
+                    android:textSize="13sp"
+                    android:paddingBottom="6dp"/>
+
+                <GridLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:columnCount="2">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:text="Altitude :"
+                        android:textColor="@android:color/white" android:textSize="13sp"/>
+                    <TextView
+                        android:id="@+id/tv_telemetry_altitude"
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:text="— m"
+                        android:textColor="@android:color/white" android:textStyle="bold" android:textSize="13sp"/>
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:text="Vitesse :"
+                        android:textColor="@android:color/white" android:textSize="13sp"/>
+                    <TextView
+                        android:id="@+id/tv_telemetry_speed"
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:text="— m/s"
+                        android:textColor="@android:color/white" android:textStyle="bold" android:textSize="13sp"/>
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:text="Batterie :"
+                        android:textColor="@android:color/white" android:textSize="13sp"/>
+                    <TextView
+                        android:id="@+id/tv_telemetry_battery"
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:text="— %"
+                        android:textColor="@android:color/white" android:textStyle="bold" android:textSize="13sp"/>
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:text="GPS :"
+                        android:textColor="@android:color/white" android:textSize="13sp"/>
+                    <TextView
+                        android:id="@+id/tv_telemetry_gps"
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:text="— sats"
+                        android:textColor="@android:color/white" android:textStyle="bold" android:textSize="13sp"/>
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:text="Mode vol :"
+                        android:textColor="@android:color/white" android:textSize="13sp"/>
+                    <TextView
+                        android:id="@+id/tv_telemetry_flightmode"
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:text="—"
+                        android:textColor="@android:color/white" android:textStyle="bold" android:textSize="13sp"/>
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:text="Moteurs :"
+                        android:textColor="@android:color/white" android:textSize="13sp"/>
+                    <TextView
+                        android:id="@+id/tv_telemetry_motors"
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:text="—"
+                        android:textColor="@android:color/white" android:textStyle="bold" android:textSize="13sp"/>
+                </GridLayout>
+
+                <TextView
+                    android:id="@+id/tv_telemetry_alert"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text=""
+                    android:textColor="#FFEB3B"
+                    android:textStyle="bold"
+                    android:textSize="13sp"
+                    android:visibility="gone"/>
+            </LinearLayout>
+
+            <ScrollView
+                android:id="@+id/scroll_logs"
+                android:layout_width="match_parent"
+                android:layout_height="220dp"
+                android:background="#F5F5F5"
+                android:padding="8dp">
+
+                <TextView
+                    android:id="@+id/tv_logs"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:textSize="11sp"/>
+            </ScrollView>
+
+        </LinearLayout>
     </ScrollView>
 
+    <!-- ═══════════════ Zone de contrôle (toujours visible, hors scroll) ═══════════════ -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:paddingTop="8dp">
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:background="#FFFFFF"
+        android:elevation="8dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btn_upload_start"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginEnd="4dp"
+                android:text="Upload + Démarrer"/>
+
+            <Button
+                android:id="@+id/btn_stop"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="4dp"
+                android:enabled="false"
+                android:backgroundTint="#E65100"
+                android:text="⏹ STOP (hover)"/>
+        </LinearLayout>
 
         <Button
-            android:id="@+id/btn_upload_start"
-            android:layout_width="0dp"
+            android:id="@+id/btn_simulate"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginEnd="4dp"
-            android:text="Upload + Démarrer"/>
+            android:layout_marginTop="6dp"
+            android:text="⚡ Simuler toutes les missions (sans drone)"/>
 
+        <!-- RTH : toujours actif, séparé visuellement, accessible à tout moment -->
         <Button
-            android:id="@+id/btn_stop"
-            android:layout_width="0dp"
+            android:id="@+id/btn_rth"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="4dp"
-            android:enabled="false"
-            android:text="Stop"/>
+            android:layout_marginTop="10dp"
+            android:backgroundTint="#B71C1C"
+            android:textColor="@android:color/white"
+            android:textStyle="bold"
+            android:text="🏠 RTH — RETOUR IMMÉDIAT D'URGENCE"/>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Le RTH est disponible à tout moment, même hors mission. Reprenez le contrôle manuel via la télécommande (switch P/S) si besoin."
+            android:textSize="11sp"
+            android:textColor="#616161"/>
     </LinearLayout>
-
-    <Button
-        android:id="@+id/btn_simulate"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:text="⚡ Simuler toutes les missions (sans drone)"/>
 
 </LinearLayout>

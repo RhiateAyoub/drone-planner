@@ -20,12 +20,129 @@
         android:textSize="13sp"
         android:visibility="gone"/>
 
+    <!-- ─────────────── Sélecteur de mode TEST / PRODUCTION ─────────────── -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="8dp">
+
+        <RadioGroup
+            android:id="@+id/radio_flight_mode"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <RadioButton
+                android:id="@+id/radio_mode_test"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:checked="true"
+                android:text="🧪 Mode TEST (sûr)"/>
+
+            <RadioButton
+                android:id="@+id/radio_mode_production"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="🚀 Production"/>
+        </RadioGroup>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tv_mode_warning"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="2dp"
+        android:textSize="12sp"
+        android:textColor="#B71C1C"
+        android:text="Mode test : altitude/vitesse minimales sûres. Idéal pour le 1er vol terrain."/>
+
+    <!-- ─────────────── Réglage altitude ─────────────── -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="4dp"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Altitude :"
+            android:textSize="13sp"/>
+
+        <SeekBar
+            android:id="@+id/seek_altitude"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="8dp"
+            android:max="110"
+            android:progress="60"/>
+        <!-- progress mappé sur [20m ; 130m], voir code : valeur = 20 + progress -->
+
+        <TextView
+            android:id="@+id/tv_altitude_value"
+            android:layout_width="56dp"
+            android:layout_height="wrap_content"
+            android:text="80m"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:gravity="end"/>
+    </LinearLayout>
+
+    <!-- ─────────────── Réglage vitesse ─────────────── -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="4dp"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Vitesse :"
+            android:textSize="13sp"/>
+
+        <SeekBar
+            android:id="@+id/seek_speed"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="8dp"
+            android:max="29"
+            android:progress="15"/>
+        <!-- progress en dixièmes de m/s décalé : valeur = 0.5 + progress*0.5, voir code -->
+
+        <TextView
+            android:id="@+id/tv_speed_value"
+            android:layout_width="56dp"
+            android:layout_height="wrap_content"
+            android:text="8 m/s"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:gravity="end"/>
+    </LinearLayout>
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:padding="8dp"
-        android:paddingBottom="16dp">
+        android:paddingBottom="12dp">
 
         <Button
             android:id="@+id/btn_generate_grid"
@@ -44,4 +161,5 @@
             android:enabled="false"
             android:text="Lancer mission"/>
     </LinearLayout>
+
 </LinearLayout>
