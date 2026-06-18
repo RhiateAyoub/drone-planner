@@ -5,12 +5,42 @@
     android:orientation="vertical"
     android:fitsSystemWindows="true">
 
-    <fragment
-        android:id="@+id/map"
-        android:name="com.google.android.gms.maps.SupportMapFragment"
+    <RelativeLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"/>
+        android:layout_weight="1">
+
+        <fragment
+            android:id="@+id/map"
+            android:name="com.google.android.gms.maps.SupportMapFragment"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"/>
+
+        <!-- Bandeau d'instructions flottant, visible uniquement en mode dessin -->
+        <TextView
+            android:id="@+id/tv_drawing_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_alignParentTop="true"
+            android:background="#CC1A237E"
+            android:padding="10dp"
+            android:textColor="@android:color/white"
+            android:textSize="13sp"
+            android:gravity="center"
+            android:text="✏ Touchez la carte pour placer les sommets de la zone (3 minimum)"
+            android:visibility="gone"/>
+
+        <!-- Bouton de recentrage GPS, flottant en bas à droite de la carte -->
+        <Button
+            android:id="@+id/btn_recenter_gps"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_alignParentBottom="true"
+            android:layout_alignParentEnd="true"
+            android:layout_margin="12dp"
+            android:text="📍 Ma position"
+            android:textSize="11sp"/>
+    </RelativeLayout>
 
     <TextView
         android:id="@+id/tv_waypoint_count"
@@ -19,6 +49,67 @@
         android:padding="8dp"
         android:textSize="13sp"
         android:visibility="gone"/>
+
+    <!-- ═══════════════ Outils de dessin de zone ═══════════════ -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="8dp"
+        android:background="#ECEFF1">
+
+        <TextView
+            android:id="@+id/tv_zone_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:paddingBottom="6dp"
+            android:text="Aucune zone définie — touchez « Définir zone » pour commencer"/>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btn_define_zone"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginEnd="4dp"
+                android:text="✏ Définir zone"/>
+
+            <Button
+                android:id="@+id/btn_undo_point"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
+                android:enabled="false"
+                android:text="↶ Annuler point"/>
+
+            <Button
+                android:id="@+id/btn_reset_zone"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="4dp"
+                android:enabled="false"
+                android:text="🗑 Recommencer"/>
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btn_validate_zone"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:enabled="false"
+            android:backgroundTint="#2E7D32"
+            android:textColor="@android:color/white"
+            android:text="✓ Valider la zone"/>
+    </LinearLayout>
 
     <!-- ─────────────── Sélecteur de mode TEST / PRODUCTION ─────────────── -->
     <LinearLayout
@@ -150,6 +241,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:layout_marginEnd="4dp"
+            android:enabled="false"
             android:text="Générer grille"/>
 
         <Button
