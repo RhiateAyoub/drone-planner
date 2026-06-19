@@ -25,6 +25,70 @@
                 android:textStyle="bold"
                 android:paddingBottom="8dp"/>
 
+            <!-- ═══════════════ Sélecteur de mission (manuel, pas d'enchaînement auto) ═══════════════ -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="#ECEFF1"
+                android:padding="10dp"
+                android:layout_marginBottom="8dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <Button
+                        android:id="@+id/btn_mission_prev"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="◀"
+                        android:minWidth="0dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"/>
+
+                    <TextView
+                        android:id="@+id/tv_mission_selector"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:text="Mission 1 / 1"/>
+
+                    <Button
+                        android:id="@+id/btn_mission_next"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="▶"
+                        android:minWidth="0dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"/>
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tv_mission_state"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center"
+                    android:textSize="13sp"
+                    android:text="⬜ Non commencée — 0 waypoints"/>
+
+                <TextView
+                    android:id="@+id/tv_global_progress"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:gravity="center"
+                    android:textSize="12sp"
+                    android:textColor="#616161"
+                    android:text="0/0 missions terminées"/>
+            </LinearLayout>
+
             <!-- ═══════════════ Panel télémétrie temps réel ═══════════════ -->
             <LinearLayout
                 android:id="@+id/panel_telemetry"
@@ -202,7 +266,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="⚡ Simuler toutes les missions (sans drone)"/>
+            android:text="⚡ Simuler cette mission (sans drone)"/>
 
         <!-- RTH : toujours actif, séparé visuellement, accessible à tout moment -->
         <Button

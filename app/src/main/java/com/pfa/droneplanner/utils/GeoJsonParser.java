@@ -37,9 +37,14 @@ public class GeoJsonParser {
     }
 
     /**
-     * Retourne directement le polygone de Sidi Maafa codé en dur,
-     * utile pour les tests sans fichier externe.
+     * Retourne le polygone de Sidi Maafa codé en dur.
+     *
+     * @deprecated Depuis l'ajout du dessin de zone manuel dans MainActivity,
+     * l'app ne charge plus ce polygone automatiquement (on teste désormais sur
+     * d'autres terrains). Conservé uniquement pour compatibilité / référence ;
+     * peut être supprimé si plus aucun code ne l'utilise.
      */
+    @Deprecated
     public static List<LatLng> getSidiMaafaPolygon() {
         List<LatLng> polygon = new ArrayList<>();
         polygon.add(new LatLng(34.631584, -1.899480));

@@ -1,6 +1,7 @@
 package com.pfa.droneplanner;
 
 import android.app.AlertDialog;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
@@ -39,6 +40,13 @@ import dji.sdk.sdkmanager.DJISDKManager;
 
 public class MissionActivity extends AppCompatActivity {
 
+    private static final String PREFS_NAME = "mission_session_prefs";
+    private static final String PREF_SELECTED_INDEX = "selected_mission_index";
+    private static final String PREF_STATES = "mission_states"; // CSV "0,1,0,..."
+
+    private static final int STATE_PENDING = 0;
+    private static final int STATE_DONE = 1;
+
     private TextView tvLogs;
     private TextView tvStatus;
     private ScrollView scrollView;
@@ -47,13 +55,21 @@ public class MissionActivity extends AppCompatActivity {
     private Button btnSimulate;
     private Button btnRth;
 
+    // Sélecteur de mission
+    private Button btnMissionPrev;
+    private Button btnMissionNext;
+    private TextView tvMissionSelector;
+    private TextView tvMissionState;
+    private TextView tvGlobalProgress;
+
     // Panel télémétrie
     private TextView tvTelemAltitude, tvTelemSpeed, tvTelemBattery, tvTelemGps,
             tvTelemFlightMode, tvTelemMotors, tvTelemAlert;
 
     // Toutes les missions segmentées
     private List<List<Waypoint>> allMissions = new ArrayList<>();
-    private int currentMissionIndex = 0;
+    private int[] missionStates = new int[0]; // STATE_PENDING / STATE_DONE, un par mission
+    private int selectedMissionIndex = 0;
     private int totalWaypointsAll = 0;
 
     private float missionAltitudeM = FlightSafetyConfig.PROD_DEFAULT_ALTITUDE_M;
@@ -79,6 +95,12 @@ public class MissionActivity extends AppCompatActivity {
         btnStop    = findViewById(R.id.btn_stop);
         btnSimulate = findViewById(R.id.btn_simulate);
         btnRth     = findViewById(R.id.btn_rth);
+
+        btnMissionPrev   = findViewById(R.id.btn_mission_prev);
+        btnMissionNext   = findViewById(R.id.btn_mission_next);
+        tvMissionSelector = findViewById(R.id.tv_mission_selector);
+        tvMissionState    = findViewById(R.id.tv_mission_state);
+        tvGlobalProgress  = findViewById(R.id.tv_global_progress);
 
         tvTelemAltitude   = findViewById(R.id.tv_telemetry_altitude);
         tvTelemSpeed      = findViewById(R.id.tv_telemetry_speed);
@@ -113,7 +135,8 @@ public class MissionActivity extends AppCompatActivity {
         List<Waypoint> allWaypoints = MissionDataHolder.getInstance().getWaypoints();
         allMissions = segmentMissions(allWaypoints, 99);
         totalWaypointsAll = allWaypoints.size();
-        currentMissionIndex = 0;
+
+        initMissionStatesAndSelection();
 
         log("Zone — " + totalWaypointsAll + " waypoints totaux");
         log("Segmenté en " + allMissions.size() + " missions de 99 WP max");
@@ -122,13 +145,15 @@ public class MissionActivity extends AppCompatActivity {
         if (flightMode == FlightSafetyConfig.FlightMode.TEST) {
             log("⚠ MODE TEST — vol de validation. Restez prêt à reprendre le contrôle manuel.");
         }
+        log("Sélectionnez la mission à exécuter avec ◀ ▶, puis Upload + Démarrer.");
         log("──────────────────────────────");
-        updateStatusHeader();
 
         btnUpload.setOnClickListener(v -> confirmBeforeUpload());
         btnStop.setOnClickListener(v -> stopMission());
         btnSimulate.setOnClickListener(v -> startMockSimulation());
         btnRth.setOnClickListener(v -> confirmAndTriggerRTH());
+        btnMissionPrev.setOnClickListener(v -> selectMission(selectedMissionIndex - 1));
+        btnMissionNext.setOnClickListener(v -> selectMission(selectedMissionIndex + 1));
         btnStop.setEnabled(false);
 
         if (getOperator() != null) {
@@ -136,6 +161,7 @@ public class MissionActivity extends AppCompatActivity {
         }
 
         setupTelemetry();
+        updateMissionSelector();
     }
 
     @Override
@@ -243,14 +269,127 @@ public class MissionActivity extends AppCompatActivity {
         return segments;
     }
 
+    // ─── État des missions (sélection manuelle, persistance) ──────────────────
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+    }
+
+    /**
+     * Initialise missionStates et selectedMissionIndex. Tente de restaurer une
+     * session précédente (SharedPreferences) si le nombre de missions correspond
+     * exactement à la grille générée actuelle — sinon on repart de zéro, pour ne
+     * jamais réutiliser un état qui ne correspondrait plus à la zone/grille en cours.
+     */
+    private void initMissionStatesAndSelection() {
+        missionStates = new int[allMissions.size()];
+        selectedMissionIndex = 0;
+
+        SharedPreferences sp = prefs();
+        String savedStatesCsv = sp.getString(PREF_STATES, null);
+        if (savedStatesCsv != null) {
+            String[] parts = savedStatesCsv.split(",");
+            if (parts.length == allMissions.size()) {
+                try {
+                    for (int i = 0; i < parts.length; i++) {
+                        missionStates[i] = Integer.parseInt(parts[i].trim());
+                    }
+                    int savedIndex = sp.getInt(PREF_SELECTED_INDEX, 0);
+                    if (savedIndex >= 0 && savedIndex < allMissions.size()) {
+                        selectedMissionIndex = savedIndex;
+                    }
+                    log("↻ Session précédente restaurée (" + countDone() + "/" +
+                            allMissions.size() + " missions déjà marquées terminées)");
+                } catch (NumberFormatException e) {
+                    // CSV corrompu : on ignore et repart de zéro (missionStates déjà à 0 partout)
+                }
+            }
+            // Si le nombre de missions ne correspond pas (zone/grille différente depuis la
+            // dernière session), on ignore volontairement la sauvegarde précédente.
+        }
+    }
+
+    private void persistMissionState() {
+        SharedPreferences.Editor editor = prefs().edit();
+        StringBuilder csv = new StringBuilder();
+        for (int i = 0; i < missionStates.length; i++) {
+            if (i > 0) csv.append(",");
+            csv.append(missionStates[i]);
+        }
+        editor.putString(PREF_STATES, csv.toString());
+        editor.putInt(PREF_SELECTED_INDEX, selectedMissionIndex);
+        editor.apply();
+    }
+
+    private int countDone() {
+        int count = 0;
+        for (int s : missionStates) if (s == STATE_DONE) count++;
+        return count;
+    }
+
+    /**
+     * Sélectionne la mission à l'index donné (borné), rafraîchit l'UI et logue le changement.
+     * Bloqué pendant qu'une mission réelle ou une simulation est en cours d'exécution,
+     * pour ne jamais désynchroniser l'affichage de ce que le drone exécute réellement.
+     */
+    private void selectMission(int index) {
+        if (allMissions.isEmpty()) return;
+        if (index < 0 || index >= allMissions.size()) return; // bornes invalides, on ignore
+
+        if (isMissionOrSimulationActive()) {
+            Toast.makeText(this,
+                    "Arrêtez la mission/simulation en cours avant de changer de sélection.",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        selectedMissionIndex = index;
+        log("➜ Mission " + (selectedMissionIndex + 1) + "/" + allMissions.size() + " sélectionnée");
+        updateMissionSelector();
+        persistMissionState();
+    }
+
+    /** Met à jour tous les éléments UI liés au sélecteur de mission. */
+    private void updateMissionSelector() {
+        if (allMissions.isEmpty() || allMissions.get(selectedMissionIndex).isEmpty()) {
+            tvMissionSelector.setText("Mission — / —");
+            tvMissionState.setText("Aucun waypoint à exécuter");
+            tvGlobalProgress.setText("0/0 missions terminées");
+            btnMissionPrev.setEnabled(false);
+            btnMissionNext.setEnabled(false);
+            return;
+        }
+
+        int total = allMissions.size();
+        tvMissionSelector.setText("Mission " + (selectedMissionIndex + 1) + " / " + total);
+
+        boolean isDone = missionStates[selectedMissionIndex] == STATE_DONE;
+        int wpCount = allMissions.get(selectedMissionIndex).size();
+        if (isDone) {
+            tvMissionState.setText("✅ Terminée");
+            tvMissionState.setTextColor(Color.parseColor("#2E7D32"));
+        } else {
+            tvMissionState.setText("⬜ Non commencée — " + wpCount + " waypoints");
+            tvMissionState.setTextColor(Color.parseColor("#424242"));
+        }
+
+        tvGlobalProgress.setText(countDone() + "/" + total + " missions terminées");
+
+        boolean locked = isMissionOrSimulationActive();
+        btnMissionPrev.setEnabled(!locked && selectedMissionIndex > 0);
+        btnMissionNext.setEnabled(!locked && selectedMissionIndex < total - 1);
+
+        updateStatusHeader();
+    }
+
     private void updateStatusHeader() {
-        if (allMissions.isEmpty() || allMissions.get(currentMissionIndex).isEmpty()) {
+        if (allMissions.isEmpty() || allMissions.get(selectedMissionIndex).isEmpty()) {
             tvStatus.setText("Aucun waypoint à exécuter");
             return;
         }
-        String status = "Mission " + (currentMissionIndex + 1) +
+        String status = "Mission " + (selectedMissionIndex + 1) +
                 "/" + allMissions.size() +
-                " — " + allMissions.get(currentMissionIndex).size() + " WP";
+                " — " + allMissions.get(selectedMissionIndex).size() + " WP";
         tvStatus.setText(status);
     }
 
@@ -269,24 +408,28 @@ public class MissionActivity extends AppCompatActivity {
     // ─── Confirmation avant upload/démarrage (sécurité vol réel) ──────────────
 
     private void confirmBeforeUpload() {
-        if (allMissions.isEmpty() || allMissions.get(currentMissionIndex).isEmpty()) {
+        if (allMissions.isEmpty() || allMissions.get(selectedMissionIndex).isEmpty()) {
             Toast.makeText(this, "Aucun waypoint à uploader", Toast.LENGTH_SHORT).show();
             return;
         }
 
-        List<Waypoint> currentWaypoints = allMissions.get(currentMissionIndex);
+        List<Waypoint> currentWaypoints = allMissions.get(selectedMissionIndex);
         String modeLabel = flightMode == FlightSafetyConfig.FlightMode.TEST ? "TEST (sûr)" : "PRODUCTION";
 
         StringBuilder msg = new StringBuilder();
         msg.append("Mode : ").append(modeLabel).append("\n")
-                .append("Mission ").append(currentMissionIndex + 1).append("/").append(allMissions.size()).append("\n")
+                .append("Mission ").append(selectedMissionIndex + 1).append("/").append(allMissions.size());
+        if (missionStates[selectedMissionIndex] == STATE_DONE) {
+            msg.append("  (déjà marquée terminée — relancer l'écrasera)");
+        }
+        msg.append("\n")
                 .append("Altitude : ").append((int) missionAltitudeM).append(" m\n")
                 .append("Vitesse : ").append(missionSpeedMs).append(" m/s\n")
                 .append("Waypoints : ").append(currentWaypoints.size()).append("\n\n")
                 .append("Vérifiez que :\n")
                 .append("• La zone de vol est dégagée (personnes, obstacles)\n")
                 .append("• La télécommande est en main, switch prêt pour reprise manuelle\n")
-                .append("• La batterie est suffisante pour l'aller-retour\n")
+                .append("• La batterie est suffisante pour cette mission\n")
                 .append("• Le RTH (bouton rouge) reste disponible à tout moment");
 
         new AlertDialog.Builder(this)
@@ -297,7 +440,7 @@ public class MissionActivity extends AppCompatActivity {
                 .show();
     }
 
-    // ─── Upload + démarrage mission courante ─────────────────────────────────
+    // ─── Upload + démarrage mission sélectionnée ─────────────────────────────
 
     private void uploadAndStartCurrentMission() {
         if (getOperator() == null) {
@@ -306,11 +449,11 @@ public class MissionActivity extends AppCompatActivity {
             return;
         }
 
-        List<Waypoint> currentWaypoints = allMissions.get(currentMissionIndex);
+        List<Waypoint> currentWaypoints = allMissions.get(selectedMissionIndex);
         missionStoppedByUser = false;
         telemetryMonitor.resetFailsafeFlags();
         btnUpload.setEnabled(false);
-        log("▶ Mission " + (currentMissionIndex + 1) + "/" + allMissions.size() +
+        log("▶ Mission " + (selectedMissionIndex + 1) + "/" + allMissions.size() +
                 " — " + currentWaypoints.size() + " waypoints");
         log("Construction...");
 
@@ -349,6 +492,7 @@ public class MissionActivity extends AppCompatActivity {
                         mainHandler.post(() -> {
                             updateStatusHeader();
                             btnStop.setEnabled(true);
+                            updateMissionSelector(); // désactive ◀▶ pendant l'exécution
                         });
                     } else {
                         log("✗ Démarrage échoué : " + startError.getDescription());
@@ -362,29 +506,26 @@ public class MissionActivity extends AppCompatActivity {
         });
     }
 
-    // ─── Passage à la mission suivante ───────────────────────────────────────
+    // ─── Marquage de fin de mission (pas d'enchaînement automatique) ──────────
 
-    private void goToNextMission() {
-        currentMissionIndex++;
-        if (currentMissionIndex < allMissions.size()) {
-            log("──────────────────────────────");
-            log("Prêt pour mission " + (currentMissionIndex + 1) +
-                    "/" + allMissions.size());
-            log("Ramenez le drone, rechargez si besoin, puis appuyez sur Upload.");
-            mainHandler.post(() -> {
-                updateStatusHeader();
-                btnUpload.setEnabled(true);
-                btnStop.setEnabled(false);
-            });
+    private void markCurrentMissionDoneAndStop() {
+        missionStates[selectedMissionIndex] = STATE_DONE;
+        persistMissionState();
+
+        mainHandler.post(() -> {
+            btnUpload.setEnabled(true);
+            btnStop.setEnabled(false);
+            updateMissionSelector();
+        });
+
+        boolean allDone = countDone() >= allMissions.size();
+        if (!allDone) {
+            log("Rechargez la batterie si besoin, puis utilisez ▶ pour passer à la mission suivante.");
         } else {
             log("──────────────────────────────");
             log("✅ Toutes les missions terminées !");
             log(exportGeoJSON());
-            mainHandler.post(() -> {
-                tvStatus.setText("Zone complète ✅");
-                btnUpload.setEnabled(false);
-                btnStop.setEnabled(false);
-            });
+            mainHandler.post(() -> tvStatus.setText("Zone complète ✅"));
         }
     }
 
@@ -402,6 +543,7 @@ public class MissionActivity extends AppCompatActivity {
                 btnStop.setEnabled(false);
                 btnSimulate.setEnabled(true);
                 btnUpload.setEnabled(true);
+                updateMissionSelector();
             });
             return;
         }
@@ -413,10 +555,12 @@ public class MissionActivity extends AppCompatActivity {
             if (error == null) {
                 log("⏹ Mission arrêtée — le drone est en vol stationnaire (hover)");
                 log("➜ Reprenez le contrôle manuel via la RC, ou utilisez le RTH si besoin");
+                log("➜ Mission NON marquée terminée (arrêt manuel) — relancez-la depuis Upload si besoin");
                 mainHandler.post(() -> {
                     tvStatus.setText("Arrêtée — hover");
                     btnStop.setEnabled(false);
                     btnUpload.setEnabled(true);
+                    updateMissionSelector();
                 });
             } else {
                 log("✗ Stop échoué : " + error.getDescription());
@@ -441,6 +585,7 @@ public class MissionActivity extends AppCompatActivity {
 
     private void triggerRTH() {
         log("🏠 RTH demandé par l'utilisateur");
+        missionStoppedByUser = true;
 
         // On arrête d'abord la mission waypoint si une est en cours, pour ne pas
         // que les deux logiques (mission + RTH) se disputent le contrôle du drone.
@@ -450,6 +595,7 @@ public class MissionActivity extends AppCompatActivity {
             mainHandler.post(() -> {
                 btnStop.setEnabled(false);
                 btnSimulate.setEnabled(true);
+                updateMissionSelector();
             });
         }
 
@@ -480,9 +626,11 @@ public class MissionActivity extends AppCompatActivity {
             aircraft.getFlightController().startGoHome(error -> {
                 if (error == null) {
                     log("🏠 RTH déclenché avec succès");
+                    log("➜ Mission NON marquée terminée (RTH manuel) — relancez-la depuis Upload si besoin");
                     mainHandler.post(() -> {
                         btnStop.setEnabled(false);
                         btnUpload.setEnabled(true);
+                        updateMissionSelector();
                     });
                 } else {
                     log("✗ RTH échoué : " + error.getDescription());
@@ -495,10 +643,10 @@ public class MissionActivity extends AppCompatActivity {
         }
     }
 
-    // ─── Simulation locale (sans drone) ──────────────────────────────────────
+    // ─── Simulation locale (sans drone) — uniquement la mission sélectionnée ──
 
     private void startMockSimulation() {
-        if (allMissions.isEmpty() || allMissions.get(0).isEmpty()) {
+        if (allMissions.isEmpty() || allMissions.get(selectedMissionIndex).isEmpty()) {
             Toast.makeText(this, "Aucun waypoint à simuler", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -507,41 +655,29 @@ public class MissionActivity extends AppCompatActivity {
         btnSimulate.setEnabled(false);
         btnUpload.setEnabled(false);
         btnStop.setEnabled(true); // ← activer Stop dès le début
-        simulateMission(0);
+        updateMissionSelector(); // désactive ◀▶ pendant l'exécution
+        simulateSelectedMission();
     }
 
-    private void simulateMission(int missionIndex) {
-        if (!simulationRunning) return; // ← sortir si arrêté
-
-        if (missionIndex >= allMissions.size()) {
-            simulationRunning = false;
-            log("✅ Simulation complète — toutes les missions terminées !");
-            log(exportGeoJSON());
-            mainHandler.post(() -> {
-                tvStatus.setText("Simulation complète ✅");
-                btnSimulate.setEnabled(true);
-                btnStop.setEnabled(false);
-            });
-            return;
-        }
-
-        List<Waypoint> current = allMissions.get(missionIndex);
+    private void simulateSelectedMission() {
+        List<Waypoint> current = allMissions.get(selectedMissionIndex);
         log("──────────────────────────────");
-        log("⚡ Simulation mission " + (missionIndex + 1) + "/" + allMissions.size() +
+        log("⚡ Simulation mission " + (selectedMissionIndex + 1) + "/" + allMissions.size() +
                 " — " + current.size() + " WP");
         mainHandler.post(() ->
-                tvStatus.setText("Sim " + (missionIndex + 1) + "/" + allMissions.size()));
+                tvStatus.setText("Sim " + (selectedMissionIndex + 1) + "/" + allMissions.size()));
 
         final int[] wpIndex = {0};
         Runnable step = new Runnable() {
             @Override
             public void run() {
-                if (!simulationRunning) return; // ← vérifier à chaque WP
+                if (!simulationRunning) return; // ← sortir si arrêté manuellement
 
                 if (wpIndex[0] >= current.size()) {
-                    log("✓ Mission " + (missionIndex + 1) + " simulée");
-                    mainHandler.postDelayed(
-                            () -> simulateMission(missionIndex + 1), 1000);
+                    simulationRunning = false;
+                    log("✓ Mission " + (selectedMissionIndex + 1) + " simulée");
+                    mainHandler.post(() -> btnSimulate.setEnabled(true));
+                    markCurrentMissionDoneAndStop();
                     return;
                 }
                 Waypoint wp = current.get(wpIndex[0]);
@@ -549,7 +685,7 @@ public class MissionActivity extends AppCompatActivity {
                         " — " + String.format(Locale.FRANCE, "%.5f", wp.coordinate.getLatitude()) +
                         ", " + String.format(Locale.FRANCE, "%.5f", wp.coordinate.getLongitude()));
                 mainHandler.post(() ->
-                        tvStatus.setText("M" + (missionIndex + 1) +
+                        tvStatus.setText("M" + (selectedMissionIndex + 1) +
                                 " WP " + wpIndex[0] + "/" + (current.size() - 1)));
                 wpIndex[0]++;
                 mainHandler.postDelayed(this, 120);
@@ -584,19 +720,20 @@ public class MissionActivity extends AppCompatActivity {
                         log("📍 WP " + current + " atteint");
                         mainHandler.post(() ->
                                 tvStatus.setText("WP " + current + "/" +
-                                        (allMissions.get(currentMissionIndex).size() - 1)));
+                                        (allMissions.get(selectedMissionIndex).size() - 1)));
                     }
                 }
 
                 @Override
                 public void onExecutionFinish(DJIError error) {
                     if (missionStoppedByUser) {
-                        // Arrêt volontaire (Stop ou RTH) : ne pas chaîner vers la mission suivante
+                        // Arrêt volontaire (Stop ou RTH) : ne pas marquer terminée,
+                        // l'utilisateur devra relancer cette mission lui-même.
                         return;
                     }
                     if (error == null) {
-                        log("✓ Mission " + (currentMissionIndex + 1) + " terminée");
-                        goToNextMission();
+                        log("✓ Mission " + (selectedMissionIndex + 1) + " terminée");
+                        markCurrentMissionDoneAndStop();
                     } else {
                         log("✗ Erreur : " + error.getDescription());
                         log("➜ Vérifiez le drone. Le contrôle manuel via la RC reste disponible.");
