@@ -492,7 +492,9 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             tvModeWarning.setText("Mode TEST : altitude " + (int) FlightSafetyConfig.MIN_ALTITUDE_SDK_M +
                     "m (minimum accepté par le SDK DJI pour une mission automatique) et vitesse " +
                     FlightSafetyConfig.TEST_DEFAULT_SPEED_MS + " m/s. " +
-                    "Idéal pour valider la mission avant un vol réel.\n" +
+                    "Overlap/sidelap réduits (" + (int) (FlightSafetyConfig.TEST_OVERLAP_PCT * 100) +
+                    "%/" + (int) (FlightSafetyConfig.TEST_SIDELAP_PCT * 100) + "%) : moins de waypoints, " +
+                    "photos non exploitables pour cartographie — uniquement pour valider le système.\n" +
                     "⚠ Pour voler à 1-2m, pilotez en MANUEL (stick RC), aucune mission automatique " +
                     "ne peut descendre sous " + (int) FlightSafetyConfig.MIN_ALTITUDE_SDK_M + "m.");
             tvModeWarning.setTextColor(Color.parseColor("#B71C1C"));
@@ -626,11 +628,17 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         // Redessiner le polygone validé (au cas où des markers de waypoints l'aient recouvert)
         drawFinalPolygon();
 
+        // Overlap/sidelap dépendent du mode : réduits en TEST (juste pour valider le
+        // système, pas pour produire des photos exploitables), pleins en PRODUCTION
+        // (pensés pour une vraie photogrammétrie).
+        double overlap = FlightSafetyConfig.overlapForMode(currentMode);
+        double sidelap = FlightSafetyConfig.sidelapForMode(currentMode);
+
         generatedWaypoints = GridMissionGenerator.generate(
                 drawnPolygon,
                 selectedAltitudeM,
-                0.80,  // overlap frontal 80%
-                0.70   // sidelap latéral 70%
+                overlap,
+                sidelap
         );
 
         for (int i = 0; i < generatedWaypoints.size(); i++) {
@@ -648,13 +656,17 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         int nbMissions = (int) Math.ceil(total / 99.0);
         tvWaypointCount.setText(total + " waypoints générés — " + nbMissions +
                 " mission(s) segmentée(s) (99 WP max/mission DJI) — altitude " +
-                (int) selectedAltitudeM + "m, vitesse " + selectedSpeedMs + " m/s");
+                (int) selectedAltitudeM + "m, vitesse " + selectedSpeedMs + " m/s, overlap " +
+                (int) (overlap * 100) + "%/sidelap " + (int) (sidelap * 100) + "%");
         tvWaypointCount.setVisibility(View.VISIBLE);
 
         btnStartMission.setEnabled(total > 0);
         if (total == 0) {
             Toast.makeText(this, "Aucun waypoint généré : la zone est peut-être trop petite " +
                     "par rapport à l'empreinte caméra à cette altitude.", Toast.LENGTH_LONG).show();
+        } else if (currentMode == FlightSafetyConfig.FlightMode.TEST) {
+            Toast.makeText(this, total + " waypoints — overlap réduit (mode TEST, photos non " +
+                    "exploitables pour cartographie)", Toast.LENGTH_LONG).show();
         } else {
             Toast.makeText(this, total + " waypoints affichés sur la carte", Toast.LENGTH_SHORT).show();
         }

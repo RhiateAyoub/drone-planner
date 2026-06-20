@@ -60,12 +60,28 @@ public final class FlightSafetyConfig {
     /** Surface max raisonnable pour un premier test (zone genre terrain de foot / parking). */
     public static final double TEST_MAX_AREA_HA = 1.0;
 
+    /**
+     * Overlap/sidelap en mode TEST : volontairement réduits par rapport à la
+     * production. Ces valeurs ne servent qu'à valider que le système fonctionne
+     * (segmentation, upload, vol séquentiel, RTH) — PAS à produire des photos
+     * exploitables en photogrammétrie. Avec l'altitude minimale du mode TEST
+     * (20m), un overlap/sidelap de production (80%/70%) générerait un nombre de
+     * waypoints disproportionné pour une petite zone de test (ex : ~190 WP sur
+     * 0.5 ha), sans aucune valeur ajoutée puisque les photos ne sont pas utilisées.
+     */
+    public static final double TEST_OVERLAP_PCT = 0.20;
+    public static final double TEST_SIDELAP_PCT = 0.20;
+
     // ─────────────────────────────────────────────────────────────────────
     // Mode PRODUCTION — mission réelle Sidi Maafa
     // ─────────────────────────────────────────────────────────────────────
 
     public static final float PROD_DEFAULT_ALTITUDE_M = 80f;
     public static final float PROD_DEFAULT_SPEED_MS = 8f;
+
+    /** Overlap/sidelap de production, pensés pour une photogrammétrie exploitable. */
+    public static final double PROD_OVERLAP_PCT = 0.80;
+    public static final double PROD_SIDELAP_PCT = 0.70;
 
     // ─────────────────────────────────────────────────────────────────────
     // Validation
@@ -144,5 +160,15 @@ public final class FlightSafetyConfig {
 
     public static float clampSpeed(float speedMs) {
         return Math.max(MIN_SPEED_MS, Math.min(MAX_SPEED_MS, speedMs));
+    }
+
+    /** Overlap (frontal) à utiliser pour la génération de grille selon le mode. */
+    public static double overlapForMode(FlightMode mode) {
+        return mode == FlightMode.TEST ? TEST_OVERLAP_PCT : PROD_OVERLAP_PCT;
+    }
+
+    /** Sidelap (latéral) à utiliser pour la génération de grille selon le mode. */
+    public static double sidelapForMode(FlightMode mode) {
+        return mode == FlightMode.TEST ? TEST_SIDELAP_PCT : PROD_SIDELAP_PCT;
     }
 }
