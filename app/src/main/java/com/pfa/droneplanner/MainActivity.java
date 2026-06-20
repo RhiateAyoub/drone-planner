@@ -49,6 +49,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     // ─── Zone (polygone dessiné à la main) ─────────────────────────────
     private final List<LatLng> drawnPolygon = new ArrayList<>();
     private final List<Marker> polygonMarkers = new ArrayList<>();
+    private final List<Marker> waypointMarkers = new ArrayList<>(); // markers de la grille générée (WP 0, 1, 2...)
     private Polygon polygonOverlay;     // remplissage rouge une fois validé / fermé
     private Polyline polylineOverlay;   // trait reliant les sommets pendant le dessin
     private boolean drawingMode = false;
@@ -341,6 +342,10 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             polygonOverlay = null;
         }
 
+        // Inconditionnel : même si generatedWaypoints était déjà vide (désync improbable
+        // mais possible), on s'assure qu'aucun marker de grille ne reste affiché.
+        clearWaypointMarkers();
+
         zoneValidated = false;
         drawingMode = false;
         tvDrawingHint.setVisibility(View.GONE);
@@ -590,10 +595,19 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     private void invalidateGeneratedGrid() {
         if (!generatedWaypoints.isEmpty()) {
             generatedWaypoints = new ArrayList<>();
+            clearWaypointMarkers();
             btnStartMission.setEnabled(false);
             tvWaypointCount.setText("Paramètres ou zone modifiés : régénérez la grille avant de lancer la mission.");
             tvWaypointCount.setVisibility(View.VISIBLE);
         }
+    }
+
+    /** Efface tous les markers de la grille (WP 0, 1, 2...) actuellement affichés sur la carte. */
+    private void clearWaypointMarkers() {
+        for (Marker m : waypointMarkers) {
+            m.remove();
+        }
+        waypointMarkers.clear();
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -625,6 +639,10 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             return;
         }
 
+        // Effacer les waypoints d'une précédente grille (sinon ils restent affichés
+        // par-dessus la nouvelle zone, même après un "Recommencer" + redessin).
+        clearWaypointMarkers();
+
         // Redessiner le polygone validé (au cas où des markers de waypoints l'aient recouvert)
         drawFinalPolygon();
 
@@ -644,12 +662,15 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         for (int i = 0; i < generatedWaypoints.size(); i++) {
             Waypoint wp = generatedWaypoints.get(i);
             LatLng pos = new LatLng(wp.coordinate.getLatitude(), wp.coordinate.getLongitude());
-            mMap.addMarker(new MarkerOptions()
+            Marker marker = mMap.addMarker(new MarkerOptions()
                     .position(pos)
                     .title("WP " + i)
                     .icon(BitmapDescriptorFactory.defaultMarker(
                             BitmapDescriptorFactory.HUE_BLUE))
                     .anchor(0.5f, 0.5f));
+            if (marker != null) {
+                waypointMarkers.add(marker);
+            }
         }
 
         int total = generatedWaypoints.size();
