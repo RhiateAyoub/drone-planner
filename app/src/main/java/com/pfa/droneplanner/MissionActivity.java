@@ -1,7 +1,6 @@
 package com.pfa.droneplanner;
 
 import android.app.AlertDialog;
-import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
@@ -13,8 +12,10 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
+import com.pfa.droneplanner.utils.ExportManager;
 import com.pfa.droneplanner.utils.FlightSafetyConfig;
 import com.pfa.droneplanner.utils.FlightTelemetryMonitor;
+import com.pfa.droneplanner.utils.MissionSessionStore;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -40,12 +41,8 @@ import dji.sdk.sdkmanager.DJISDKManager;
 
 public class MissionActivity extends AppCompatActivity {
 
-    private static final String PREFS_NAME = "mission_session_prefs";
-    private static final String PREF_SELECTED_INDEX = "selected_mission_index";
-    private static final String PREF_STATES = "mission_states"; // CSV "0,1,0,..."
-
-    private static final int STATE_PENDING = 0;
-    private static final int STATE_DONE = 1;
+    private static final int STATE_PENDING = MissionSessionStore.STATE_PENDING;
+    private static final int STATE_DONE = MissionSessionStore.STATE_DONE;
 
     private TextView tvLogs;
     private TextView tvStatus;
@@ -54,6 +51,7 @@ public class MissionActivity extends AppCompatActivity {
     private Button btnStop;
     private Button btnSimulate;
     private Button btnRth;
+    private Button btnExport;
 
     // Sélecteur de mission
     private Button btnMissionPrev;
@@ -75,6 +73,7 @@ public class MissionActivity extends AppCompatActivity {
     private float missionAltitudeM = FlightSafetyConfig.PROD_DEFAULT_ALTITUDE_M;
     private float missionSpeedMs = FlightSafetyConfig.PROD_DEFAULT_SPEED_MS;
     private FlightSafetyConfig.FlightMode flightMode = FlightSafetyConfig.FlightMode.PRODUCTION;
+    private String sessionName = null; // nom de la session persistée (toujours non-null après onCreate)
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -95,6 +94,7 @@ public class MissionActivity extends AppCompatActivity {
         btnStop    = findViewById(R.id.btn_stop);
         btnSimulate = findViewById(R.id.btn_simulate);
         btnRth     = findViewById(R.id.btn_rth);
+        btnExport  = findViewById(R.id.btn_export);
 
         btnMissionPrev   = findViewById(R.id.btn_mission_prev);
         btnMissionNext   = findViewById(R.id.btn_mission_next);
@@ -118,6 +118,14 @@ public class MissionActivity extends AppCompatActivity {
             try {
                 flightMode = FlightSafetyConfig.FlightMode.valueOf(modeStr);
             } catch (IllegalArgumentException ignored) {}
+        }
+        sessionName = getIntent().getStringExtra("session_name");
+        if (sessionName == null) {
+            // Filet de sécurité : MainActivity sauvegarde toujours une session avant de
+            // lancer cette activité, mais si jamais l'Intent était incomplet, on continue
+            // sans persistance plutôt que de planter (mieux vaut une mission sans reprise
+            // possible qu'un crash).
+            sessionName = "Session_sans_nom";
         }
 
         // Défense en profondeur : on revalide même ici, au cas où l'Intent aurait été altéré
@@ -152,6 +160,7 @@ public class MissionActivity extends AppCompatActivity {
         btnStop.setOnClickListener(v -> stopMission());
         btnSimulate.setOnClickListener(v -> startMockSimulation());
         btnRth.setOnClickListener(v -> confirmAndTriggerRTH());
+        btnExport.setOnClickListener(v -> exportLogsAndGeoJsonToFiles());
         btnMissionPrev.setOnClickListener(v -> selectMission(selectedMissionIndex - 1));
         btnMissionNext.setOnClickListener(v -> selectMission(selectedMissionIndex + 1));
         btnStop.setEnabled(false);
@@ -271,54 +280,69 @@ public class MissionActivity extends AppCompatActivity {
 
     // ─── État des missions (sélection manuelle, persistance) ──────────────────
 
-    private SharedPreferences prefs() {
-        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-    }
-
     /**
-     * Initialise missionStates et selectedMissionIndex. Tente de restaurer une
-     * session précédente (SharedPreferences) si le nombre de missions correspond
-     * exactement à la grille générée actuelle — sinon on repart de zéro, pour ne
-     * jamais réutiliser un état qui ne correspondrait plus à la zone/grille en cours.
+     * Initialise missionStates et selectedMissionIndex à partir de la session persistée
+     * (MissionSessionStore), identifiée par sessionName transmis par MainActivity.
+     * Si le nombre de missions sauvegardé ne correspond pas à la grille générée
+     * actuelle (zone/grille différente depuis la dernière sauvegarde), on repart de
+     * zéro plutôt que de réutiliser un état qui ne correspondrait plus à rien.
      */
     private void initMissionStatesAndSelection() {
         missionStates = new int[allMissions.size()];
         selectedMissionIndex = 0;
 
-        SharedPreferences sp = prefs();
-        String savedStatesCsv = sp.getString(PREF_STATES, null);
-        if (savedStatesCsv != null) {
-            String[] parts = savedStatesCsv.split(",");
-            if (parts.length == allMissions.size()) {
-                try {
-                    for (int i = 0; i < parts.length; i++) {
-                        missionStates[i] = Integer.parseInt(parts[i].trim());
-                    }
-                    int savedIndex = sp.getInt(PREF_SELECTED_INDEX, 0);
-                    if (savedIndex >= 0 && savedIndex < allMissions.size()) {
-                        selectedMissionIndex = savedIndex;
-                    }
-                    log("↻ Session précédente restaurée (" + countDone() + "/" +
-                            allMissions.size() + " missions déjà marquées terminées)");
-                } catch (NumberFormatException e) {
-                    // CSV corrompu : on ignore et repart de zéro (missionStates déjà à 0 partout)
-                }
-            }
-            // Si le nombre de missions ne correspond pas (zone/grille différente depuis la
-            // dernière session), on ignore volontairement la sauvegarde précédente.
+        MissionSessionStore.Session session = MissionSessionStore.load(this, sessionName);
+        if (session != null && session.missionStates.length == allMissions.size()) {
+            missionStates = session.missionStates;
+            log("↻ Session « " + sessionName + " » restaurée (" + countDone() + "/" +
+                    allMissions.size() + " missions déjà marquées terminées)");
+        } else if (session != null) {
+            log("⚠ Session « " + sessionName + " » trouvée mais incompatible avec la grille " +
+                    "actuelle (nombre de missions différent) — état remis à zéro.");
         }
     }
 
+    /**
+     * Sauvegarde l'état courant des missions dans la session persistée sur le disque.
+     * L'écriture fichier est lancée sur un thread séparé : cette méthode peut être
+     * appelée depuis un callback du SDK DJI (thread binder), qu'il ne faut jamais
+     * bloquer avec de l'I/O disque.
+     */
     private void persistMissionState() {
-        SharedPreferences.Editor editor = prefs().edit();
-        StringBuilder csv = new StringBuilder();
-        for (int i = 0; i < missionStates.length; i++) {
-            if (i > 0) csv.append(",");
-            csv.append(missionStates[i]);
-        }
-        editor.putString(PREF_STATES, csv.toString());
-        editor.putInt(PREF_SELECTED_INDEX, selectedMissionIndex);
-        editor.apply();
+        // On capture les valeurs nécessaires sur le thread appelant (tableaux/primitives,
+        // pas de risque de modification concurrente problématique pour ces données simples)
+        // avant de basculer sur un thread d'écriture.
+        final int[] statesSnapshot = missionStates.clone();
+        final String mode = flightMode.name();
+        final float alt = missionAltitudeM;
+        final float speed = missionSpeedMs;
+        final int expectedCount = totalWaypointsAll;
+        final String name = sessionName;
+
+        new Thread(() -> {
+            MissionSessionStore.Session session = new MissionSessionStore.Session();
+            session.name = name;
+            session.savedAtMillis = System.currentTimeMillis();
+            // On reconstruit le polygone à partir des waypoints n'est pas possible directement
+            // ici (cette activité ne connaît que les Waypoint, pas le polygone source) ; on
+            // recharge donc d'abord la session existante pour conserver son polygone et ses
+            // paramètres, et on ne met à jour QUE les champs liés à l'exécution des missions.
+            MissionSessionStore.Session existing = MissionSessionStore.load(this, name);
+            if (existing != null) {
+                session.polygon = existing.polygon;
+            }
+            session.flightMode = mode;
+            session.altitudeM = alt;
+            session.speedMs = speed;
+            session.expectedWaypointCount = expectedCount;
+            session.missionStates = statesSnapshot;
+
+            boolean ok = MissionSessionStore.save(this, session);
+            if (!ok) {
+                log("⚠ Échec de la sauvegarde de l'état de mission sur le disque " +
+                        "(la reprise après fermeture de l'app pourrait ne pas fonctionner).");
+            }
+        }, "persist-mission-state").start();
     }
 
     private int countDone() {
@@ -374,6 +398,15 @@ public class MissionActivity extends AppCompatActivity {
         }
 
         tvGlobalProgress.setText(countDone() + "/" + total + " missions terminées");
+
+        // Libellé dynamique : si on reprend une session où au moins une mission est déjà
+        // terminée, on parle de "Continuer" plutôt que de "Démarrer", pour que l'utilisateur
+        // comprenne immédiatement qu'il reprend un travail déjà en cours.
+        if (!isMissionOrSimulationActive()) {
+            btnUpload.setText(countDone() > 0
+                    ? "▶ Continuer mission (upload + démarrer)"
+                    : "Upload + Démarrer");
+        }
 
         boolean locked = isMissionOrSimulationActive();
         btnMissionPrev.setEnabled(!locked && selectedMissionIndex > 0);
@@ -744,38 +777,87 @@ public class MissionActivity extends AppCompatActivity {
 
     // ─── Export GeoJSON ──────────────────────────────────────────────────────
 
+    /** Construit le GeoJSON pur (FeatureCollection), réutilisable pour l'affichage log ou l'export fichier. */
+    private String buildGeoJsonString() throws JSONException {
+        JSONArray features = new JSONArray();
+        int globalIndex = 0;
+        for (int m = 0; m < allMissions.size(); m++) {
+            for (Waypoint wp : allMissions.get(m)) {
+                JSONObject geometry = new JSONObject();
+                geometry.put("type", "Point");
+                JSONArray coords = new JSONArray();
+                coords.put(wp.coordinate.getLongitude());
+                coords.put(wp.coordinate.getLatitude());
+                geometry.put("coordinates", coords);
+
+                JSONObject props = new JSONObject();
+                props.put("index", globalIndex++);
+                props.put("mission", m + 1);
+                props.put("altitude", wp.altitude);
+
+                JSONObject feature = new JSONObject();
+                feature.put("type", "Feature");
+                feature.put("geometry", geometry);
+                feature.put("properties", props);
+                features.put(feature);
+            }
+        }
+        JSONObject fc = new JSONObject();
+        fc.put("type", "FeatureCollection");
+        fc.put("features", features);
+        return fc.toString(2);
+    }
+
     private String exportGeoJSON() {
         try {
-            JSONArray features = new JSONArray();
-            int globalIndex = 0;
-            for (int m = 0; m < allMissions.size(); m++) {
-                for (Waypoint wp : allMissions.get(m)) {
-                    JSONObject geometry = new JSONObject();
-                    geometry.put("type", "Point");
-                    JSONArray coords = new JSONArray();
-                    coords.put(wp.coordinate.getLongitude());
-                    coords.put(wp.coordinate.getLatitude());
-                    geometry.put("coordinates", coords);
-
-                    JSONObject props = new JSONObject();
-                    props.put("index", globalIndex++);
-                    props.put("mission", m + 1);
-                    props.put("altitude", wp.altitude);
-
-                    JSONObject feature = new JSONObject();
-                    feature.put("type", "Feature");
-                    feature.put("geometry", geometry);
-                    feature.put("properties", props);
-                    features.put(feature);
-                }
-            }
-            JSONObject fc = new JSONObject();
-            fc.put("type", "FeatureCollection");
-            fc.put("features", features);
-            return "── GeoJSON (" + globalIndex + " WP) ──\n" + fc.toString(2);
+            String json = buildGeoJsonString();
+            int count = countTotalWaypoints();
+            return "── GeoJSON (" + count + " WP) ──\n" + json;
         } catch (JSONException e) {
             return "Erreur GeoJSON : " + e.getMessage();
         }
+    }
+
+    private int countTotalWaypoints() {
+        int count = 0;
+        for (List<Waypoint> m : allMissions) count += m.size();
+        return count;
+    }
+
+    // ─── Export fichiers (logs + GeoJSON) vers le dossier accessible du téléphone ──
+
+    private void exportLogsAndGeoJsonToFiles() {
+        // Lecture du texte des logs : doit se faire sur le thread UI (TextView).
+        final String logsText = tvLogs.getText().toString();
+
+        new Thread(() -> {
+            java.io.File logsFile = ExportManager.exportLogs(this, sessionName, logsText);
+
+            String geoJsonText;
+            java.io.File geoJsonFile;
+            try {
+                geoJsonText = buildGeoJsonString();
+                geoJsonFile = ExportManager.exportGeoJson(this, sessionName, geoJsonText);
+            } catch (JSONException e) {
+                geoJsonFile = null;
+            }
+
+            final boolean success = logsFile != null && geoJsonFile != null;
+            final boolean logsOk = logsFile != null;
+            final boolean geoJsonOk = geoJsonFile != null;
+
+            mainHandler.post(() -> {
+                if (success) {
+                    String dir = ExportManager.exportDirPath(this);
+                    log("📤 Logs et GeoJSON exportés vers : " + dir);
+                    Toast.makeText(this, "Exportés dans : " + dir, Toast.LENGTH_LONG).show();
+                } else {
+                    log("✗ Échec de l'export (logs : " + (logsOk ? "ok" : "échec") +
+                            ", GeoJSON : " + (geoJsonOk ? "ok" : "échec") + ")");
+                    Toast.makeText(this, "Échec de l'export — voir les logs", Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "export-mission-files").start();
     }
 
     private void log(String message) {

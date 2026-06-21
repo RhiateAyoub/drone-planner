@@ -8,8 +8,10 @@ import android.graphics.Color;
 import android.location.Location;
 import android.location.LocationManager;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.RadioGroup;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -33,6 +35,7 @@ import com.google.android.gms.maps.model.Polyline;
 import com.google.android.gms.maps.model.PolylineOptions;
 import com.pfa.droneplanner.utils.FlightSafetyConfig;
 import com.pfa.droneplanner.utils.GridMissionGenerator;
+import com.pfa.droneplanner.utils.MissionSessionStore;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -57,6 +60,12 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
 
     private List<Waypoint> generatedWaypoints = new ArrayList<>();
 
+    // Nom de la session courante : null si jamais sauvegardée/chargée dans cette ouverture d'app.
+    private String currentSessionName = null;
+    // États de mission (PENDING/DONE) éventuellement chargés depuis une session existante,
+    // transmis à MissionActivity pour reprendre exactement où on en était.
+    private int[] loadedMissionStates = null;
+
     private Button btnGenerateGrid;
     private Button btnStartMission;
     private Button btnDefineZone;
@@ -64,10 +73,13 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     private Button btnResetZone;
     private Button btnValidateZone;
     private Button btnRecenterGps;
+    private Button btnSaveSession;
+    private Button btnLoadSession;
     private TextView tvWaypointCount;
     private TextView tvModeWarning;
     private TextView tvZoneStatus;
     private TextView tvDrawingHint;
+    private TextView tvSessionStatus;
 
     private RadioGroup radioFlightMode;
     private SeekBar seekAltitude;
@@ -99,10 +111,13 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         btnResetZone     = findViewById(R.id.btn_reset_zone);
         btnValidateZone  = findViewById(R.id.btn_validate_zone);
         btnRecenterGps   = findViewById(R.id.btn_recenter_gps);
+        btnSaveSession   = findViewById(R.id.btn_save_session);
+        btnLoadSession   = findViewById(R.id.btn_load_session);
         tvWaypointCount  = findViewById(R.id.tv_waypoint_count);
         tvModeWarning    = findViewById(R.id.tv_mode_warning);
         tvZoneStatus     = findViewById(R.id.tv_zone_status);
         tvDrawingHint    = findViewById(R.id.tv_drawing_hint);
+        tvSessionStatus  = findViewById(R.id.tv_session_status);
         radioFlightMode  = findViewById(R.id.radio_flight_mode);
         seekAltitude     = findViewById(R.id.seek_altitude);
         seekSpeed        = findViewById(R.id.seek_speed);
@@ -129,6 +144,8 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         btnGenerateGrid.setOnClickListener(v -> generateGrid());
         btnStartMission.setOnClickListener(v -> confirmAndGoToMission());
         btnRecenterGps.setOnClickListener(v -> recenterOnCurrentLocation());
+        btnSaveSession.setOnClickListener(v -> promptSaveSession());
+        btnLoadSession.setOnClickListener(v -> promptLoadSession());
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -597,6 +614,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             generatedWaypoints = new ArrayList<>();
             clearWaypointMarkers();
             btnStartMission.setEnabled(false);
+            btnSaveSession.setEnabled(false);
             tvWaypointCount.setText("Paramètres ou zone modifiés : régénérez la grille avant de lancer la mission.");
             tvWaypointCount.setVisibility(View.VISIBLE);
         }
@@ -608,6 +626,228 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             m.remove();
         }
         waypointMarkers.clear();
+    }
+
+    // ─────────────────────────────────────────────────────────────────
+    // Sessions (sauvegarde / reprise sur plusieurs jours, plusieurs vols)
+    // ─────────────────────────────────────────────────────────────────
+
+    private void promptSaveSession() {
+        if (!zoneValidated || generatedWaypoints.isEmpty()) {
+            Toast.makeText(this, "Générez d'abord la grille avant de sauvegarder la session.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        if (currentSessionName != null) {
+            input.setText(currentSessionName);
+        } else {
+            input.setHint("ex : Zone Test 1, Sidi Maafa...");
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("Nom de la session")
+                .setView(input)
+                .setPositiveButton("Sauvegarder", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        Toast.makeText(this, "Nom de session vide, sauvegarde annulée.",
+                                Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    doSaveSession(name);
+                })
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    private void doSaveSession(String name) {
+        boolean overwritingDifferentSession = currentSessionName != null
+                && !currentSessionName.equals(name)
+                && MissionSessionStore.exists(this, name);
+
+        if (overwritingDifferentSession) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Remplacer la session existante ?")
+                    .setMessage("Une session nommée « " + name + " » existe déjà. La remplacer ?")
+                    .setPositiveButton("Remplacer", (d, w) -> performSave(name))
+                    .setNegativeButton("Annuler", null)
+                    .show();
+        } else {
+            performSave(name);
+        }
+    }
+
+    private void performSave(String name) {
+        MissionSessionStore.Session session = new MissionSessionStore.Session();
+        session.name = name;
+        session.savedAtMillis = System.currentTimeMillis();
+        session.polygon = new ArrayList<>(drawnPolygon);
+        session.flightMode = currentMode.name();
+        session.altitudeM = selectedAltitudeM;
+        session.speedMs = selectedSpeedMs;
+        session.expectedWaypointCount = generatedWaypoints.size();
+
+        // Si on sauvegarde sous le même nom que la session déjà chargée, on conserve
+        // l'état des missions déjà accompli plutôt que de le réinitialiser à zéro.
+        if (name.equals(currentSessionName) && loadedMissionStates != null) {
+            session.missionStates = loadedMissionStates;
+        } else {
+            int nbMissions = (int) Math.ceil(generatedWaypoints.size() / 99.0);
+            session.missionStates = new int[Math.max(nbMissions, 1)];
+        }
+
+        boolean ok = MissionSessionStore.save(this, session);
+        if (ok) {
+            currentSessionName = name;
+            loadedMissionStates = session.missionStates;
+            tvSessionStatus.setText("💾 Session « " + name + " » sauvegardée");
+            tvSessionStatus.setVisibility(View.VISIBLE);
+            Toast.makeText(this, "Session « " + name + " » sauvegardée", Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "Échec de la sauvegarde de la session.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void promptLoadSession() {
+        List<String> names = MissionSessionStore.listSessionNames(this);
+        if (names.isEmpty()) {
+            Toast.makeText(this, "Aucune session sauvegardée pour le moment.", Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        String[] items = names.toArray(new String[0]);
+        new AlertDialog.Builder(this)
+                .setTitle("Charger une session")
+                .setItems(items, (dialog, which) -> confirmLoadSession(items[which]))
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    private void confirmLoadSession(String name) {
+        boolean hasUnsavedWork = !drawnPolygon.isEmpty() || !generatedWaypoints.isEmpty();
+        if (hasUnsavedWork) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Charger « " + name + " » ?")
+                    .setMessage("La zone et la grille actuelles (non sauvegardées) seront remplacées.")
+                    .setPositiveButton("Charger", (d, w) -> doLoadSession(name))
+                    .setNegativeButton("Annuler", null)
+                    .show();
+        } else {
+            doLoadSession(name);
+        }
+    }
+
+    private void doLoadSession(String name) {
+        MissionSessionStore.Session session = MissionSessionStore.load(this, name);
+        if (session == null) {
+            Toast.makeText(this, "Impossible de charger la session « " + name + " » " +
+                    "(fichier introuvable ou corrompu).", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (session.polygon.size() < 3) {
+            Toast.makeText(this, "Session « " + name + " » invalide : zone incomplète.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        // Repartir d'un état propre avant de réinjecter la session chargée
+        clearZoneCompletely();
+
+        drawnPolygon.addAll(session.polygon);
+        zoneValidated = true;
+        drawingMode = false;
+        tvDrawingHint.setVisibility(View.GONE);
+        drawFinalPolygon();
+
+        try {
+            currentMode = FlightSafetyConfig.FlightMode.valueOf(session.flightMode);
+        } catch (IllegalArgumentException e) {
+            currentMode = FlightSafetyConfig.FlightMode.TEST;
+        }
+        radioFlightMode.setOnCheckedChangeListener(null); // éviter de déclencher applyModeDefaults
+        radioFlightMode.check(currentMode == FlightSafetyConfig.FlightMode.TEST
+                ? R.id.radio_mode_test : R.id.radio_mode_production);
+        setupModeSelector(); // ré-attache le listener normal pour les changements futurs
+
+        selectedAltitudeM = FlightSafetyConfig.clampAltitude(session.altitudeM);
+        selectedSpeedMs = FlightSafetyConfig.clampSpeed(session.speedMs);
+        syncSeekBarsFromSelectedValues();
+        updateModeWarningTextOnly(); // sans réinitialiser les valeurs qu'on vient de charger
+
+        currentSessionName = session.name;
+        loadedMissionStates = session.missionStates;
+
+        // Régénérer la grille déterministiquement à partir du polygone + paramètres chargés.
+        regenerateGridFromLoadedSession(session);
+
+        int done = session.countDone();
+        int total = session.missionStates.length;
+        tvSessionStatus.setText("📂 Session « " + session.name + " » chargée — " +
+                done + "/" + total + " mission(s) déjà terminée(s)");
+        tvSessionStatus.setVisibility(View.VISIBLE);
+        updateZoneStatusLabel();
+        updateZoneButtonsState();
+    }
+
+    /** Régénère silencieusement la grille (sans toasts) après chargement d'une session. */
+    private void regenerateGridFromLoadedSession(MissionSessionStore.Session session) {
+        double overlap = FlightSafetyConfig.overlapForMode(currentMode);
+        double sidelap = FlightSafetyConfig.sidelapForMode(currentMode);
+
+        generatedWaypoints = GridMissionGenerator.generate(
+                drawnPolygon, selectedAltitudeM, overlap, sidelap);
+
+        clearWaypointMarkers();
+        for (int i = 0; i < generatedWaypoints.size(); i++) {
+            Waypoint wp = generatedWaypoints.get(i);
+            LatLng pos = new LatLng(wp.coordinate.getLatitude(), wp.coordinate.getLongitude());
+            Marker marker = mMap.addMarker(new MarkerOptions()
+                    .position(pos)
+                    .title("WP " + i)
+                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_BLUE))
+                    .anchor(0.5f, 0.5f));
+            if (marker != null) waypointMarkers.add(marker);
+        }
+
+        int total = generatedWaypoints.size();
+        int nbMissions = (int) Math.ceil(total / 99.0);
+        tvWaypointCount.setText(total + " waypoints (session « " + session.name + " ») — " +
+                nbMissions + " mission(s) — altitude " + (int) selectedAltitudeM +
+                "m, vitesse " + selectedSpeedMs + " m/s");
+        tvWaypointCount.setVisibility(View.VISIBLE);
+        btnStartMission.setEnabled(total > 0);
+        btnSaveSession.setEnabled(total > 0);
+
+        // Si la session reprise a déjà au moins une mission terminée, on parle de
+        // "continuer" plutôt que de "lancer", pour que ce soit immédiatement clair
+        // qu'on reprend un travail déjà en cours plutôt qu'on recommence de zéro.
+        int alreadyDone = session.countDone();
+        btnStartMission.setText(alreadyDone > 0 ? "▶ Continuer mission" : "Lancer mission");
+
+        if (total != session.expectedWaypointCount) {
+            Toast.makeText(this,
+                    "⚠ La grille régénérée (" + total + " WP) diffère du nombre attendu (" +
+                            session.expectedWaypointCount + " WP). L'algorithme de génération a peut-être " +
+                            "changé depuis la sauvegarde — vérifiez la mission avant de voler.",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Met à jour uniquement le texte d'avertissement de mode sans toucher aux valeurs altitude/vitesse. */
+    private void updateModeWarningTextOnly() {
+        if (currentMode == FlightSafetyConfig.FlightMode.TEST) {
+            tvModeWarning.setText("Mode TEST : altitude " + (int) FlightSafetyConfig.MIN_ALTITUDE_SDK_M +
+                    "m (minimum accepté par le SDK DJI pour une mission automatique). " +
+                    "Overlap/sidelap réduits (" + (int) (FlightSafetyConfig.TEST_OVERLAP_PCT * 100) +
+                    "%/" + (int) (FlightSafetyConfig.TEST_SIDELAP_PCT * 100) + "%).");
+            tvModeWarning.setTextColor(Color.parseColor("#B71C1C"));
+        } else {
+            tvModeWarning.setText("Mode PRODUCTION : paramètres de mission réelle.");
+            tvModeWarning.setTextColor(Color.parseColor("#E65100"));
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -682,6 +922,8 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         tvWaypointCount.setVisibility(View.VISIBLE);
 
         btnStartMission.setEnabled(total > 0);
+        btnStartMission.setText("Lancer mission");
+        btnSaveSession.setEnabled(total > 0);
         if (total == 0) {
             Toast.makeText(this, "Aucun waypoint généré : la zone est peut-être trop petite " +
                     "par rapport à l'empreinte caméra à cette altitude.", Toast.LENGTH_LONG).show();
@@ -737,11 +979,36 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     }
 
     private void goToMissionActivity() {
+        // Si l'utilisateur n'a jamais explicitement nommé/sauvegardé de session,
+        // on en crée une automatiquement avec un nom horodaté. Comme ça, même sans
+        // geste explicite, un crash ou une fermeture de l'app pendant le vol ne fait
+        // pas perdre la possibilité de reprendre la mission globale plus tard.
+        if (currentSessionName == null) {
+            String autoName = "Session_" +
+                    new java.text.SimpleDateFormat("yyyyMMdd_HHmm", Locale.FRANCE).format(new java.util.Date());
+            performSave(autoName);
+        } else {
+            // Une session existait déjà : vérifier qu'elle correspond toujours à la
+            // grille actuelle (la zone, l'altitude ou la vitesse ont pu changer depuis
+            // le dernier chargement/sauvegarde sans repasser par "Sauvegarder"). Si le
+            // nombre de missions attendu ne correspond plus, on re-sauvegarde avec un
+            // état remis à zéro plutôt que d'envoyer à MissionActivity un état obsolète
+            // qui ne correspondrait plus à la grille réellement générée.
+            int nbMissionsNow = (int) Math.ceil(generatedWaypoints.size() / 99.0);
+            boolean stale = loadedMissionStates == null
+                    || loadedMissionStates.length != Math.max(nbMissionsNow, 1);
+            if (stale) {
+                loadedMissionStates = null; // force performSave() à repartir d'un état à zéro
+                performSave(currentSessionName);
+            }
+        }
+
         Intent intent = new Intent(this, MissionActivity.class);
         intent.putExtra("waypoint_count", generatedWaypoints.size());
         intent.putExtra("flight_mode", currentMode.name());
         intent.putExtra("altitude_m", selectedAltitudeM);
         intent.putExtra("speed_ms", selectedSpeedMs);
+        intent.putExtra("session_name", currentSessionName);
         // On stocke les waypoints dans un singleton pour éviter la limite de taille d'Intent
         MissionDataHolder.getInstance().setWaypoints(generatedWaypoints);
         startActivity(intent);
