@@ -77,10 +77,21 @@ public class GridMissionGenerator {
 
             for (double l : lngsOnLine) {
                 Waypoint wp = new Waypoint(lat, l, altitudeM);
-                wp.addAction(new WaypointAction(WaypointActionType.START_TAKE_PHOTO, 0));
                 wp.heading = 0;                  // cap Nord
                 wp.cornerRadiusInMeters = 0.2f;
                 wp.turnMode = dji.common.mission.waypoint.WaypointTurnMode.CLOCKWISE;
+                // Les actions d'un waypoint s'exécutent dans l'ordre d'ajout : on oriente
+                // d'abord le gimbal droit vers le bas (nadir, -90°), PUIS on déclenche la
+                // photo — jamais l'inverse, sinon la photo serait prise avant que la caméra
+                // ait fini de s'orienter. -90 = vertical vers le sol, 0 = horizontale.
+                //
+                // IMPORTANT : le champ passif wp.gimbalPitch (utilisé seulement quand le
+                // headingMode de la mission est TOWARD_POINT_OF_INTEREST) n'a aucun effet
+                // avec notre headingMode AUTO. Il faut cette action explicite GIMBAL_PITCH
+                // pour que le SDK l'exécute réellement, confirmé dans l'exemple officiel
+                // DJI WaypointMissionOperatorView.java.
+                wp.addAction(new WaypointAction(WaypointActionType.GIMBAL_PITCH, -90));
+                wp.addAction(new WaypointAction(WaypointActionType.START_TAKE_PHOTO, 0));
                 waypoints.add(wp);
 
                 if (waypoints.size() >= MAX_WAYPOINTS) {

@@ -506,6 +506,14 @@ public class MissionActivity extends AppCompatActivity {
                 .finishedAction(WaypointMissionFinishedAction.GO_HOME)
                 .headingMode(WaypointMissionHeadingMode.AUTO)
                 .flightPathMode(WaypointMissionFlightPathMode.NORMAL)
+                // Autorise le contrôle du gimbal pendant la mission. Le mécanisme qui
+                // pointe réellement la caméra vers le nadir est l'action explicite
+                // GIMBAL_PITCH ajoutée à chaque waypoint dans GridMissionGenerator (le
+                // champ passif Waypoint.gimbalPitch n'a d'effet qu'avec le headingMode
+                // TOWARD_POINT_OF_INTEREST, qu'on n'utilise pas ici) ; ce flag reste
+                // activé par cohérence et pour ne pas risquer qu'un firmware le requière
+                // avant d'accepter les actions gimbal.
+                .setGimbalPitchRotationEnabled(true)
                 .build();
 
         DJIError validationError = getOperator().loadMission(mission);
