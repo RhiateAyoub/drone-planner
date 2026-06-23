@@ -34,6 +34,7 @@ import com.google.android.gms.maps.model.PolygonOptions;
 import com.google.android.gms.maps.model.Polyline;
 import com.google.android.gms.maps.model.PolylineOptions;
 import com.pfa.droneplanner.utils.FlightSafetyConfig;
+import com.pfa.droneplanner.utils.FlightTimeEstimator;
 import com.pfa.droneplanner.utils.GridMissionGenerator;
 import com.pfa.droneplanner.utils.MissionSessionStore;
 
@@ -76,6 +77,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     private Button btnSaveSession;
     private Button btnLoadSession;
     private TextView tvWaypointCount;
+    private TextView tvFlightTimeEstimate;
     private TextView tvModeWarning;
     private TextView tvZoneStatus;
     private TextView tvDrawingHint;
@@ -114,6 +116,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         btnSaveSession   = findViewById(R.id.btn_save_session);
         btnLoadSession   = findViewById(R.id.btn_load_session);
         tvWaypointCount  = findViewById(R.id.tv_waypoint_count);
+        tvFlightTimeEstimate = findViewById(R.id.tv_flight_time_estimate);
         tvModeWarning    = findViewById(R.id.tv_mode_warning);
         tvZoneStatus     = findViewById(R.id.tv_zone_status);
         tvDrawingHint    = findViewById(R.id.tv_drawing_hint);
@@ -617,6 +620,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             btnSaveSession.setEnabled(false);
             tvWaypointCount.setText("Paramètres ou zone modifiés : régénérez la grille avant de lancer la mission.");
             tvWaypointCount.setVisibility(View.VISIBLE);
+            tvFlightTimeEstimate.setVisibility(View.GONE);
         }
     }
 
@@ -854,6 +858,21 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     // Génération de la grille
     // ─────────────────────────────────────────────────────────────────
 
+    /**
+     * Segmente une liste de waypoints en sous-listes de chunkSize max, pour estimer
+     * le temps de vol par mission AVANT même d'aller sur MissionActivity (qui fait sa
+     * propre segmentation identique). Volontairement dupliqué ici en local plutôt que
+     * d'extraire une dépendance entre les deux activités pour un calcul aussi simple.
+     */
+    private List<List<Waypoint>> segmentForPreview(List<Waypoint> all, int chunkSize) {
+        List<List<Waypoint>> segments = new ArrayList<>();
+        for (int i = 0; i < all.size(); i += chunkSize) {
+            int end = Math.min(i + chunkSize, all.size());
+            segments.add(all.subList(i, end));
+        }
+        return segments;
+    }
+
     private void generateGrid() {
         if (mMap == null) {
             Toast.makeText(this, "Carte non prête", Toast.LENGTH_SHORT).show();
@@ -915,11 +934,45 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
 
         int total = generatedWaypoints.size();
         int nbMissions = (int) Math.ceil(total / 99.0);
+
+        // Estimation du temps de vol PAR MISSION segmentée (99 WP max chacune), puisque
+        // chaque mission est volée séparément avec recharge de batterie entre chacune —
+        // c'est cette durée-là qui doit être comparée à l'autonomie de la batterie, pas
+        // le temps cumulé de toute la grille.
+        List<List<Waypoint>> previewMissions = segmentForPreview(generatedWaypoints, 99);
+        FlightTimeEstimator.Estimate worstEstimate = null;
+        for (List<Waypoint> m : previewMissions) {
+            FlightTimeEstimator.Estimate est = FlightTimeEstimator.estimate(m, selectedSpeedMs);
+            if (worstEstimate == null || est.durationSeconds > worstEstimate.durationSeconds) {
+                worstEstimate = est;
+            }
+        }
+
         tvWaypointCount.setText(total + " waypoints générés — " + nbMissions +
                 " mission(s) segmentée(s) (99 WP max/mission DJI) — altitude " +
                 (int) selectedAltitudeM + "m, vitesse " + selectedSpeedMs + " m/s, overlap " +
                 (int) (overlap * 100) + "%/sidelap " + (int) (sidelap * 100) + "%");
         tvWaypointCount.setVisibility(View.VISIBLE);
+
+        if (worstEstimate != null) {
+            String timeMsg = "⏱ Mission la plus longue : ~" + worstEstimate.formatDuration() +
+                    " de vol (" + worstEstimate.formatDistance() + ")";
+            if (worstEstimate.exceedsBatteryCapacity) {
+                tvFlightTimeEstimate.setTextColor(Color.parseColor("#B71C1C"));
+                timeMsg += " — ⚠ DÉPASSE l'autonomie batterie (" +
+                        (int) FlightSafetyConfig.BATTERY_FLIGHT_TIME_MIN + " min) !";
+            } else if (worstEstimate.exceedsWarningThreshold) {
+                tvFlightTimeEstimate.setTextColor(Color.parseColor("#E65100"));
+                timeMsg += " — ⚠ proche de l'autonomie batterie (~" +
+                        (int) FlightSafetyConfig.BATTERY_FLIGHT_TIME_MIN + " min)";
+            } else {
+                tvFlightTimeEstimate.setTextColor(Color.parseColor("#2E7D32"));
+            }
+            tvFlightTimeEstimate.setText(timeMsg);
+            tvFlightTimeEstimate.setVisibility(View.VISIBLE);
+        } else {
+            tvFlightTimeEstimate.setVisibility(View.GONE);
+        }
 
         btnStartMission.setEnabled(total > 0);
         btnStartMission.setText("Lancer mission");
@@ -950,6 +1003,17 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
                 ? "TEST (sûr)" : "PRODUCTION";
         double areaHa = computePolygonAreaHectares(drawnPolygon);
 
+        // Temps de vol estimé de la mission la plus longue (celle qui doit tenir sur
+        // une seule charge de batterie) — la même logique que l'affichage après génération.
+        List<List<Waypoint>> previewMissions = segmentForPreview(generatedWaypoints, 99);
+        FlightTimeEstimator.Estimate worstEstimate = null;
+        for (List<Waypoint> m : previewMissions) {
+            FlightTimeEstimator.Estimate est = FlightTimeEstimator.estimate(m, selectedSpeedMs);
+            if (worstEstimate == null || est.durationSeconds > worstEstimate.durationSeconds) {
+                worstEstimate = est;
+            }
+        }
+
         StringBuilder msg = new StringBuilder();
         msg.append("Mode : ").append(modeLabel).append("\n")
                 .append("Zone : ").append(drawnPolygon.size()).append(" points, ~")
@@ -957,7 +1021,20 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
                 .append("Altitude : ").append((int) selectedAltitudeM).append(" m\n")
                 .append("Vitesse : ").append(selectedSpeedMs).append(" m/s\n")
                 .append("Waypoints : ").append(generatedWaypoints.size())
-                .append(" (").append(nbMissions).append(" mission(s) séquentielle(s))\n\n");
+                .append(" (").append(nbMissions).append(" mission(s) séquentielle(s))\n");
+
+        if (worstEstimate != null) {
+            msg.append("⏱ Mission la plus longue : ~").append(worstEstimate.formatDuration())
+                    .append(" de vol estimé (autonomie batterie ~")
+                    .append((int) FlightSafetyConfig.BATTERY_FLIGHT_TIME_MIN).append(" min)\n");
+            if (worstEstimate.exceedsBatteryCapacity) {
+                msg.append("🚨 ATTENTION : cette estimation DÉPASSE l'autonomie de la batterie ! ")
+                        .append("Le drone risque de ne pas pouvoir terminer la mission.\n");
+            } else if (worstEstimate.exceedsWarningThreshold) {
+                msg.append("⚠ Proche de l'autonomie batterie — gardez une marge de sécurité.\n");
+            }
+        }
+        msg.append("\n");
 
         if (currentMode == FlightSafetyConfig.FlightMode.TEST) {
             msg.append("Rappel sécurité premier vol :\n")

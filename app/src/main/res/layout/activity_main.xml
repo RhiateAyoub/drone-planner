@@ -50,6 +50,17 @@
         android:textSize="13sp"
         android:visibility="gone"/>
 
+    <TextView
+        android:id="@+id/tv_flight_time_estimate"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:visibility="gone"/>
+
     <!-- ═══════════════ Outils de dessin de zone ═══════════════ -->
     <LinearLayout
         android:layout_width="match_parent"

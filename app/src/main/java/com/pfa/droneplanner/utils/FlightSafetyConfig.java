@@ -47,6 +47,23 @@ public final class FlightSafetyConfig {
     /** Distance maximale (mètres) tolérée hors du polygone de mission avant alerte "hors zone". */
     public static final double MAX_DISTANCE_OUTSIDE_ZONE_M = 50.0;
 
+    /**
+     * Autonomie batterie estimée du drone, en minutes (annoncée/mesurée pour ce modèle).
+     * Utilisée uniquement pour comparer le temps de vol estimé d'une mission à
+     * l'autonomie réelle — PAS comme garantie ; le vent, le froid, l'âge de la
+     * batterie réduisent cette valeur en pratique.
+     */
+    public static final double BATTERY_FLIGHT_TIME_MIN = 20.0;
+
+    /**
+     * Seuil d'alerte sur le temps de vol estimé d'UNE mission (avant segmentation
+     * en plusieurs si besoin). Volontairement sous BATTERY_FLIGHT_TIME_MIN (20 min)
+     * pour garder une marge de sécurité : vent, virages, RTH en fin de mission,
+     * vieillissement de la batterie consomment du temps non compté dans une
+     * estimation simple "distance / vitesse".
+     */
+    public static final double FLIGHT_TIME_WARNING_MIN = 15.0;
+
     // ─────────────────────────────────────────────────────────────────────
     // Mode TEST — premier vol terrain, zone réduite, drone neuf pour l'app
     // ─────────────────────────────────────────────────────────────────────

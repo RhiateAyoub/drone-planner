@@ -15,6 +15,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.pfa.droneplanner.utils.ExportManager;
 import com.pfa.droneplanner.utils.FlightSafetyConfig;
 import com.pfa.droneplanner.utils.FlightTelemetryMonitor;
+import com.pfa.droneplanner.utils.FlightTimeEstimator;
 import com.pfa.droneplanner.utils.MissionSessionStore;
 
 import org.json.JSONArray;
@@ -389,12 +390,22 @@ public class MissionActivity extends AppCompatActivity {
 
         boolean isDone = missionStates[selectedMissionIndex] == STATE_DONE;
         int wpCount = allMissions.get(selectedMissionIndex).size();
+        FlightTimeEstimator.Estimate est = FlightTimeEstimator.estimate(
+                allMissions.get(selectedMissionIndex), missionSpeedMs);
         if (isDone) {
             tvMissionState.setText("✅ Terminée");
             tvMissionState.setTextColor(Color.parseColor("#2E7D32"));
         } else {
-            tvMissionState.setText("⬜ Non commencée — " + wpCount + " waypoints");
-            tvMissionState.setTextColor(Color.parseColor("#424242"));
+            String stateText = "⬜ Non commencée — " + wpCount + " waypoints — ~" +
+                    est.formatDuration() + " de vol estimé";
+            tvMissionState.setText(stateText);
+            if (est.exceedsBatteryCapacity) {
+                tvMissionState.setTextColor(Color.parseColor("#B71C1C"));
+            } else if (est.exceedsWarningThreshold) {
+                tvMissionState.setTextColor(Color.parseColor("#E65100"));
+            } else {
+                tvMissionState.setTextColor(Color.parseColor("#424242"));
+            }
         }
 
         tvGlobalProgress.setText(countDone() + "/" + total + " missions terminées");
@@ -448,6 +459,7 @@ public class MissionActivity extends AppCompatActivity {
 
         List<Waypoint> currentWaypoints = allMissions.get(selectedMissionIndex);
         String modeLabel = flightMode == FlightSafetyConfig.FlightMode.TEST ? "TEST (sûr)" : "PRODUCTION";
+        FlightTimeEstimator.Estimate est = FlightTimeEstimator.estimate(currentWaypoints, missionSpeedMs);
 
         StringBuilder msg = new StringBuilder();
         msg.append("Mode : ").append(modeLabel).append("\n")
@@ -458,7 +470,17 @@ public class MissionActivity extends AppCompatActivity {
         msg.append("\n")
                 .append("Altitude : ").append((int) missionAltitudeM).append(" m\n")
                 .append("Vitesse : ").append(missionSpeedMs).append(" m/s\n")
-                .append("Waypoints : ").append(currentWaypoints.size()).append("\n\n")
+                .append("Waypoints : ").append(currentWaypoints.size()).append("\n")
+                .append("⏱ Temps de vol estimé : ~").append(est.formatDuration())
+                .append(" (").append(est.formatDistance()).append(")\n");
+        if (est.exceedsBatteryCapacity) {
+            msg.append("🚨 DÉPASSE l'autonomie batterie (~")
+                    .append((int) FlightSafetyConfig.BATTERY_FLIGHT_TIME_MIN)
+                    .append(" min) — le drone risque de ne pas finir cette mission !\n");
+        } else if (est.exceedsWarningThreshold) {
+            msg.append("⚠ Proche de l'autonomie batterie — gardez une marge de sécurité.\n");
+        }
+        msg.append("\n")
                 .append("Vérifiez que :\n")
                 .append("• La zone de vol est dégagée (personnes, obstacles)\n")
                 .append("• La télécommande est en main, switch prêt pour reprise manuelle\n")
