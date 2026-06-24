@@ -49,6 +49,14 @@ public class FlightTelemetryMonitor {
         public boolean isGoingHome = false;
         public boolean motorsOn = false;
         public String flightModeString = "—";
+        // Position GPS horizontale du drone, pour le suivi en temps réel sur la carte.
+        // hasValidPosition = false si la donnée n'est pas (encore) disponible — le SDK
+        // DJI peut retourner des coordonnées invalides (souvent proches de 0,0 ou NaN)
+        // tant que le GPS n'a pas de fix, donc on ne se contente pas de vérifier que
+        // l'objet location n'est pas null.
+        public double latitude = 0.0;
+        public double longitude = 0.0;
+        public boolean hasValidPosition = false;
     }
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -114,8 +122,25 @@ public class FlightTelemetryMonitor {
     private void handleState(FlightControllerState state) {
         TelemetrySnapshot snap = new TelemetrySnapshot();
         try {
-            snap.altitudeM = state.getAircraftLocation() != null
-                    ? (float) state.getAircraftLocation().getAltitude() : 0f;
+            if (state.getAircraftLocation() != null) {
+                snap.altitudeM = (float) state.getAircraftLocation().getAltitude();
+                double lat = state.getAircraftLocation().getLatitude();
+                double lng = state.getAircraftLocation().getLongitude();
+                // Avant l'obtention d'un fix GPS valide, le SDK DJI peut retourner des
+                // valeurs aberrantes (ex : ~4.58E7 au lieu d'une vraie latitude, observé
+                // par d'autres développeurs avant l'acquisition du signal). On vérifie
+                // donc des bornes plausibles plutôt que de se fier uniquement à l'objet
+                // location non-null, qui peut exister avec des coordonnées invalides.
+                boolean plausible = !Double.isNaN(lat) && !Double.isNaN(lng)
+                        && lat >= -90.0 && lat <= 90.0
+                        && lng >= -180.0 && lng <= 180.0
+                        && (lat != 0.0 || lng != 0.0); // (0,0) = quasi-certainement un défaut
+                if (plausible) {
+                    snap.latitude = lat;
+                    snap.longitude = lng;
+                    snap.hasValidPosition = true;
+                }
+            }
         } catch (Exception ignored) {}
 
         try { snap.horizontalSpeedMs = (float) Math.sqrt(

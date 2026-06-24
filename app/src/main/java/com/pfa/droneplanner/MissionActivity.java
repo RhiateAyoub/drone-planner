@@ -5,12 +5,27 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
 import android.widget.Button;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
+
+import com.google.android.gms.maps.CameraUpdateFactory;
+import com.google.android.gms.maps.GoogleMap;
+import com.google.android.gms.maps.OnMapReadyCallback;
+import com.google.android.gms.maps.SupportMapFragment;
+import com.google.android.gms.maps.model.BitmapDescriptorFactory;
+import com.google.android.gms.maps.model.LatLng;
+import com.google.android.gms.maps.model.LatLngBounds;
+import com.google.android.gms.maps.model.Marker;
+import com.google.android.gms.maps.model.MarkerOptions;
+import com.google.android.gms.maps.model.Polyline;
+import com.google.android.gms.maps.model.PolylineOptions;
+import com.google.android.gms.maps.model.PolygonOptions;
 
 import com.pfa.droneplanner.utils.ExportManager;
 import com.pfa.droneplanner.utils.FlightSafetyConfig;
@@ -40,7 +55,7 @@ import dji.sdk.mission.waypoint.WaypointMissionOperatorListener;
 import dji.sdk.products.Aircraft;
 import dji.sdk.sdkmanager.DJISDKManager;
 
-public class MissionActivity extends AppCompatActivity {
+public class MissionActivity extends AppCompatActivity implements OnMapReadyCallback {
 
     private static final int STATE_PENDING = MissionSessionStore.STATE_PENDING;
     private static final int STATE_DONE = MissionSessionStore.STATE_DONE;
@@ -64,6 +79,18 @@ public class MissionActivity extends AppCompatActivity {
     // Panel télémétrie
     private TextView tvTelemAltitude, tvTelemSpeed, tvTelemBattery, tvTelemGps,
             tvTelemFlightMode, tvTelemMotors, tvTelemAlert;
+
+    // Carte de suivi temps réel du drone (alternative aux logs, via toggle)
+    private RadioGroup radioViewToggle;
+    private View mapContainer;
+    private TextView tvMapNoPosition;
+    private GoogleMap mMap;
+    private boolean mapReady = false;
+    private Marker droneMarker;
+    private Polyline droneTrail; // trajectoire parcourue, s'allonge au fur et à mesure
+    private final List<LatLng> droneTrailPoints = new ArrayList<>();
+    private final List<Marker> waypointMapMarkers = new ArrayList<>(); // markers WP affichés (par mission sélectionnée)
+    private boolean mapCameraCenteredOnce = false; // pour ne recentrer qu'une fois au premier fix
 
     // Toutes les missions segmentées
     private List<List<Waypoint>> allMissions = new ArrayList<>();
@@ -110,6 +137,10 @@ public class MissionActivity extends AppCompatActivity {
         tvTelemFlightMode = findViewById(R.id.tv_telemetry_flightmode);
         tvTelemMotors     = findViewById(R.id.tv_telemetry_motors);
         tvTelemAlert      = findViewById(R.id.tv_telemetry_alert);
+
+        radioViewToggle  = findViewById(R.id.radio_view_toggle);
+        mapContainer     = findViewById(R.id.map_container);
+        tvMapNoPosition  = findViewById(R.id.tv_map_no_position);
 
         // Récupérer les paramètres choisis dans MainActivity
         missionAltitudeM = getIntent().getFloatExtra("altitude_m", FlightSafetyConfig.PROD_DEFAULT_ALTITUDE_M);
@@ -166,12 +197,183 @@ public class MissionActivity extends AppCompatActivity {
         btnMissionNext.setOnClickListener(v -> selectMission(selectedMissionIndex + 1));
         btnStop.setEnabled(false);
 
+        radioViewToggle.setOnCheckedChangeListener((group, checkedId) -> {
+            boolean showMap = checkedId == R.id.radio_view_map;
+            mapContainer.setVisibility(showMap ? View.VISIBLE : View.GONE);
+            scrollView.setVisibility(showMap ? View.GONE : View.VISIBLE);
+        });
+
+        SupportMapFragment mapFragment = (SupportMapFragment)
+                getSupportFragmentManager().findFragmentById(R.id.map_mission);
+        if (mapFragment != null) {
+            mapFragment.getMapAsync(this);
+        }
+
         if (getOperator() != null) {
             getOperator().addListener(missionListener);
         }
 
         setupTelemetry();
         updateMissionSelector();
+    }
+
+    // ─── Carte de suivi temps réel ──────────────────────────────────────────
+
+    /**
+     * Dessine par code un petit point rouge plein avec un contour blanc, pour le
+     * marker du drone — plus distinct visuellement qu'un pin standard, et ne nécessite
+     * aucune ressource image à ajouter au projet.
+     */
+    private android.graphics.Bitmap createDroneMarkerBitmap() {
+        int sizeDp = 28;
+        float density = getResources().getDisplayMetrics().density;
+        int sizePx = (int) (sizeDp * density);
+
+        android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(
+                sizePx, sizePx, android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas = new android.graphics.Canvas(bitmap);
+
+        float centerX = sizePx / 2f;
+        float centerY = sizePx / 2f;
+        float outerRadius = sizePx / 2f - 2f; // marge pour ne pas être coupé sur les bords
+        float innerRadius = outerRadius * 0.7f;
+
+        android.graphics.Paint whiteRing = new android.graphics.Paint();
+        whiteRing.setColor(android.graphics.Color.WHITE);
+        whiteRing.setAntiAlias(true);
+        canvas.drawCircle(centerX, centerY, outerRadius, whiteRing);
+
+        android.graphics.Paint redDot = new android.graphics.Paint();
+        redDot.setColor(android.graphics.Color.parseColor("#D32F2F"));
+        redDot.setAntiAlias(true);
+        canvas.drawCircle(centerX, centerY, innerRadius, redDot);
+
+        return bitmap;
+    }
+
+    @Override
+    public void onMapReady(GoogleMap googleMap) {
+        mMap = googleMap;
+        mapReady = true;
+
+        // Fond de carte : polygone de la zone + waypoints de la mission sélectionnée,
+        // pour avoir un repère visuel autour de la position du drone.
+        List<LatLng> polygon = MissionDataHolder.getInstance().getPolygon();
+        if (polygon != null && polygon.size() >= 3) {
+            mMap.addPolygon(new PolygonOptions()
+                    .addAll(polygon)
+                    .strokeColor(Color.RED)
+                    .strokeWidth(3f)
+                    .fillColor(Color.argb(40, 255, 0, 0)));
+        }
+
+        drawWaypointsForSelectedMission();
+
+        // Marker du drone, créé invisible au départ (pas de position connue encore) ;
+        // ses coordonnées et sa visibilité sont gérées par onTelemetryUpdate(). Icône
+        // personnalisée (point rouge plein, contour blanc) plutôt que le pin standard
+        // BitmapDescriptorFactory.defaultMarker() : un pin bleu se confond visuellement
+        // avec les autres markers de la carte (waypoints, sommets de zone), alors qu'un
+        // point rond bien distinct se repère immédiatement au milieu des autres pins.
+        droneMarker = mMap.addMarker(new MarkerOptions()
+                .position(new LatLng(0, 0))
+                .title("Drone")
+                .icon(BitmapDescriptorFactory.fromBitmap(createDroneMarkerBitmap()))
+                .anchor(0.5f, 0.5f)
+                .zIndex(10f) // toujours au-dessus des markers de waypoints/sommets
+                .visible(false));
+
+        droneTrail = mMap.addPolyline(new PolylineOptions()
+                .color(Color.parseColor("#1565C0"))
+                .width(5f));
+
+        // Cadrage initial sur la zone si on a un polygone, sinon vue large par défaut.
+        if (polygon != null && polygon.size() >= 3) {
+            LatLngBounds.Builder boundsBuilder = new LatLngBounds.Builder();
+            for (LatLng p : polygon) boundsBuilder.include(p);
+            try {
+                mMap.moveCamera(CameraUpdateFactory.newLatLngBounds(boundsBuilder.build(), 60));
+            } catch (IllegalStateException e) {
+                // La carte peut ne pas avoir encore de dimensions mesurées au tout premier
+                // appel ; pas grave, le centrage sur la position du drone prendra le relais.
+            }
+        }
+    }
+
+    /** Affiche les waypoints (petits markers verts) de la mission actuellement sélectionnée. */
+    private void drawWaypointsForSelectedMission() {
+        if (!mapReady || allMissions.isEmpty() || allMissions.get(selectedMissionIndex).isEmpty()) {
+            return;
+        }
+        clearWaypointMapMarkers();
+        List<Waypoint> current = allMissions.get(selectedMissionIndex);
+        for (int i = 0; i < current.size(); i++) {
+            Waypoint wp = current.get(i);
+            LatLng pos = new LatLng(wp.coordinate.getLatitude(), wp.coordinate.getLongitude());
+            Marker marker = mMap.addMarker(new MarkerOptions()
+                    .position(pos)
+                    .title("WP " + i)
+                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_GREEN))
+                    .anchor(0.5f, 0.5f));
+            if (marker != null) {
+                waypointMapMarkers.add(marker);
+            }
+        }
+    }
+
+    /** Efface les markers de waypoints actuellement affichés sur la carte. */
+    private void clearWaypointMapMarkers() {
+        for (Marker m : waypointMapMarkers) {
+            m.remove();
+        }
+        waypointMapMarkers.clear();
+    }
+
+    /**
+     * Met à jour la position du drone sur la carte : déplace le marker, allonge la
+     * trajectoire parcourue, et recentre la caméra une seule fois au premier fix GPS
+     * (ensuite, l'utilisateur garde le contrôle du zoom/pan sans que la carte ne lui
+     * impose un recentrage à chaque mise à jour).
+     */
+    private void updateDronePositionOnMap(FlightTelemetryMonitor.TelemetrySnapshot snap) {
+        if (!mapReady) return;
+
+        if (!snap.hasValidPosition) {
+            tvMapNoPosition.setVisibility(View.VISIBLE);
+            return;
+        }
+        tvMapNoPosition.setVisibility(View.GONE);
+
+        LatLng pos = new LatLng(snap.latitude, snap.longitude);
+
+        if (droneMarker != null) {
+            droneMarker.setPosition(pos);
+            droneMarker.setVisible(true);
+        }
+
+        droneTrailPoints.add(pos);
+        if (droneTrail != null) {
+            droneTrail.setPoints(droneTrailPoints);
+        }
+
+        if (!mapCameraCenteredOnce) {
+            mapCameraCenteredOnce = true;
+            mMap.animateCamera(CameraUpdateFactory.newLatLngZoom(pos, 17));
+        }
+    }
+
+    /**
+     * Efface la trajectoire affichée sur la carte (mais pas le marker du drone, qui
+     * reste à sa dernière position connue). À appeler au démarrage de chaque nouvelle
+     * mission/simulation, pour ne pas mélanger la trace d'une mission avec la suivante.
+     * Ne réinitialise PAS mapCameraCenteredOnce : on ne veut pas que la caméra sursaute
+     * à chaque nouvelle mission si l'utilisateur a déjà repositionné la vue lui-même.
+     */
+    private void resetDroneTrail() {
+        droneTrailPoints.clear();
+        if (droneTrail != null) {
+            droneTrail.setPoints(droneTrailPoints);
+        }
     }
 
     @Override
@@ -242,6 +444,8 @@ public class MissionActivity extends AppCompatActivity {
                     } else {
                         tvTelemAlert.setVisibility(android.view.View.GONE);
                     }
+
+                    updateDronePositionOnMap(snap);
                 }
 
                 @Override
@@ -371,6 +575,7 @@ public class MissionActivity extends AppCompatActivity {
         selectedMissionIndex = index;
         log("➜ Mission " + (selectedMissionIndex + 1) + "/" + allMissions.size() + " sélectionnée");
         updateMissionSelector();
+        drawWaypointsForSelectedMission();
         persistMissionState();
     }
 
@@ -507,6 +712,7 @@ public class MissionActivity extends AppCompatActivity {
         List<Waypoint> currentWaypoints = allMissions.get(selectedMissionIndex);
         missionStoppedByUser = false;
         telemetryMonitor.resetFailsafeFlags();
+        resetDroneTrail();
         btnUpload.setEnabled(false);
         log("▶ Mission " + (selectedMissionIndex + 1) + "/" + allMissions.size() +
                 " — " + currentWaypoints.size() + " waypoints");
@@ -715,6 +921,7 @@ public class MissionActivity extends AppCompatActivity {
         }
         simulationRunning = true;
         missionStoppedByUser = false;
+        resetDroneTrail();
         btnSimulate.setEnabled(false);
         btnUpload.setEnabled(false);
         btnStop.setEnabled(true); // ← activer Stop dès le début

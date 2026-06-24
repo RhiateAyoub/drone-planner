@@ -210,6 +210,38 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- ═══════════════ Toggle Logs / Carte ═══════════════ -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="4dp">
+
+        <RadioGroup
+            android:id="@+id/radio_view_toggle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <RadioButton
+                android:id="@+id/radio_view_logs"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:checked="true"
+                android:text="📝 Logs"/>
+
+            <RadioButton
+                android:id="@+id/radio_view_map"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="🗺 Carte (suivi drone)"/>
+        </RadioGroup>
+    </LinearLayout>
+
     <!-- ═══════════════ Logs : SEULE zone scrollable de l'écran, prend tout l'espace
          restant disponible (layout_weight=1) au lieu d'une hauteur fixe. Plus de
          ScrollView imbriquée dans une autre ScrollView — c'était la cause du bug de
@@ -232,6 +264,38 @@
             android:fontFamily="monospace"
             android:textSize="11sp"/>
     </ScrollView>
+
+    <!-- ═══════════════ Carte de suivi temps réel du drone — alternative aux logs,
+         basculée via le RadioGroup ci-dessus. GONE par défaut (logs visibles d'abord),
+         occupe le même espace (layout_weight=1) que la ScrollView de logs. ═══════════════ -->
+    <RelativeLayout
+        android:id="@+id/map_container"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:visibility="gone">
+
+        <fragment
+            android:id="@+id/map_mission"
+            android:name="com.google.android.gms.maps.SupportMapFragment"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"/>
+
+        <TextView
+            android:id="@+id/tv_map_no_position"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_alignParentTop="true"
+            android:background="#CCB71C1C"
+            android:padding="8dp"
+            android:textColor="@android:color/white"
+            android:textSize="12sp"
+            android:gravity="center"
+            android:text="⚠ Position GPS du drone pas encore disponible"
+            android:visibility="gone"/>
+    </RelativeLayout>
 
     <Button
         android:id="@+id/btn_export"

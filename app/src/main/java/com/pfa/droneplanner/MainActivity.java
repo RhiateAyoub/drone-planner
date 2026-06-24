@@ -1088,6 +1088,9 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         intent.putExtra("session_name", currentSessionName);
         // On stocke les waypoints dans un singleton pour éviter la limite de taille d'Intent
         MissionDataHolder.getInstance().setWaypoints(generatedWaypoints);
+        // Le polygone source aussi, pour pouvoir l'afficher en fond sur la carte de suivi
+        // en temps réel du drone dans MissionActivity.
+        MissionDataHolder.getInstance().setPolygon(new ArrayList<>(drawnPolygon));
         startActivity(intent);
     }
 }
