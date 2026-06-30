@@ -1,13 +1,51 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.DronePlanner" parent="Theme.AppCompat.Light.DarkActionBar">
-        <item name="colorPrimary">@color/purple_500</item>
-        <item name="colorPrimaryDark">@color/purple_700</item>
-        <item name="colorAccent">@color/teal_200</item>
+    <!-- CRITIQUE : parent Material3 + NoActionBar. JAMAIS Theme.AppCompat seul sans
+         Material (composants Material non stylés), JAMAIS Theme.Material3 + Compose
+         (le projet est 100% Java/XML, AppCompatActivity partout — Compose casserait
+         tout). Material3 fonctionne nativement avec AppCompatActivity. -->
+    <style name="Theme.DronePlanner" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/color_primary</item>
+        <item name="colorPrimaryDark">@color/color_primary_dark</item>
+        <item name="colorSecondary">@color/color_secondary</item>
+        <item name="colorTertiary">@color/color_tertiary</item>
+        <item name="colorError">@color/color_danger</item>
+        <item name="colorSurface">@color/color_surface</item>
+        <item name="android:colorBackground">@color/color_background</item>
+        <item name="colorOnPrimary">@color/white</item>
+        <item name="colorOnSecondary">@color/white</item>
+        <item name="colorOnError">@color/white</item>
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
-<!--        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>-->
-        <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowTranslucentNavigation">true</item>
+        <item name="android:statusBarColor">@color/color_telemetry_bg</item>
+        <item name="android:navigationBarColor">@color/color_telemetry_bg</item>
+    </style>
+
+    <!-- Style bouton danger (RTH) -->
+    <style name="Widget.DronePlanner.Button.Danger" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/color_danger</item>
+        <item name="android:textColor">@color/white</item>
+        <item name="iconTint">@color/white</item>
+    </style>
+
+    <!-- Style bouton succès (Générer, Valider, Lancer mission) -->
+    <style name="Widget.DronePlanner.Button.Success" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/color_safe</item>
+        <item name="android:textColor">@color/white</item>
+        <item name="iconTint">@color/white</item>
+    </style>
+
+    <!-- Style carte télémétrie (fond sombre, contraste avec le reste de l'UI claire) -->
+    <style name="Widget.DronePlanner.TelemetryCard" parent="Widget.Material3.CardView.Elevated">
+        <item name="cardBackgroundColor">@color/color_telemetry_bg</item>
+        <item name="cardCornerRadius">12dp</item>
+        <item name="cardElevation">6dp</item>
+    </style>
+
+    <!-- Style carte standard (sessions, outils de dessin, paramètres de vol) -->
+    <style name="Widget.DronePlanner.Card" parent="Widget.Material3.CardView.Elevated">
+        <item name="cardBackgroundColor">@color/color_surface</item>
+        <item name="cardCornerRadius">8dp</item>
+        <item name="cardElevation">2dp</item>
     </style>
 </resources>

@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
+    android:background="@color/color_background"
     android:fitsSystemWindows="true">
 
+    <!-- ═══════════════ Carte ═══════════════ -->
     <RelativeLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -22,282 +25,362 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_alignParentTop="true"
-            android:background="#CC1A237E"
+            android:background="@color/color_primary"
             android:padding="10dp"
-            android:textColor="@android:color/white"
+            android:textColor="@color/white"
             android:textSize="13sp"
             android:gravity="center"
             android:text="✏ Touchez la carte pour placer les sommets de la zone (3 minimum)"
             android:visibility="gone"/>
 
-        <!-- Bouton de recentrage GPS, flottant en bas à droite de la carte -->
-        <Button
+        <!-- Bouton de recentrage GPS, flottant en bas à droite de la carte.
+             Style explicite plutôt que "Widget.Material3.Button.IconButton.Outlined"
+             (n'existe que dans la variante Material3Expressive, pas la version stable) -
+             on construit l'apparence "bouton rond icône seule" directement avec les
+             attributs MaterialButton standards, garantis disponibles en 1.12.0. -->
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_recenter_gps"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:layout_alignParentBottom="true"
             android:layout_alignParentEnd="true"
-            android:layout_margin="12dp"
-            android:text="📍 Ma position"
-            android:textSize="11sp"/>
+            android:layout_margin="16dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp"
+            android:padding="0dp"
+            app:icon="@drawable/ic_my_location"
+            app:iconTint="@color/color_primary"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="24dp"
+            app:backgroundTint="@color/white"
+            app:cornerRadius="24dp"/>
     </RelativeLayout>
 
-    <TextView
-        android:id="@+id/tv_waypoint_count"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:padding="8dp"
-        android:textSize="13sp"
-        android:visibility="gone"/>
-
-    <TextView
-        android:id="@+id/tv_flight_time_estimate"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp"
-        android:paddingBottom="6dp"
-        android:textSize="13sp"
-        android:textStyle="bold"
-        android:visibility="gone"/>
-
-    <!-- ═══════════════ Outils de dessin de zone ═══════════════ -->
+    <!-- ═══════════════ Résultats grille (compteur WP + temps de vol) ═══════════════ -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="8dp"
-        android:background="#ECEFF1">
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:paddingTop="4dp">
 
         <TextView
-            android:id="@+id/tv_zone_status"
+            android:id="@+id/tv_waypoint_count"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:textSize="13sp"
             android:textStyle="bold"
-            android:paddingBottom="6dp"
-            android:text="Aucune zone définie — touchez « Définir zone » pour commencer"/>
+            android:textColor="@color/color_primary_dark"
+            android:visibility="gone"/>
+
+        <TextView
+            android:id="@+id/tv_flight_time_estimate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingBottom="4dp"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:visibility="gone"/>
+    </LinearLayout>
+
+    <!-- ═══════════════ Sessions (sauvegarde/reprise) ═══════════════ -->
+    <com.google.android.material.card.MaterialCardView
+        style="@style/Widget.DronePlanner.Card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_margin="8dp">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
+            android:orientation="vertical"
+            android:padding="8dp">
 
-            <Button
-                android:id="@+id/btn_define_zone"
-                android:layout_width="0dp"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginEnd="4dp"
-                android:text="✏ Définir zone"/>
+                android:orientation="horizontal">
 
-            <Button
-                android:id="@+id/btn_undo_point"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginStart="4dp"
-                android:layout_marginEnd="4dp"
-                android:enabled="false"
-                android:text="↶ Annuler point"/>
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_save_session"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="4dp"
+                    android:enabled="false"
+                    android:text="Sauvegarder"
+                    android:textSize="12sp"
+                    app:icon="@drawable/ic_save"
+                    app:iconSize="18dp"/>
 
-            <Button
-                android:id="@+id/btn_reset_zone"
-                android:layout_width="0dp"
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_load_session"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="4dp"
+                    android:text="Charger"
+                    android:textSize="12sp"
+                    app:icon="@drawable/ic_folder_open"
+                    app:iconSize="18dp"/>
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tv_session_status"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginStart="4dp"
-                android:enabled="false"
-                android:text="🗑 Recommencer"/>
+                android:paddingTop="4dp"
+                android:textSize="12sp"
+                android:textColor="@color/color_mission_pending"
+                android:visibility="gone"/>
         </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
 
-        <Button
-            android:id="@+id/btn_validate_zone"
+    <!-- ═══════════════ Outils de dessin de zone ═══════════════ -->
+    <com.google.android.material.card.MaterialCardView
+        style="@style/Widget.DronePlanner.Card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:layout_marginEnd="8dp"
+        android:layout_marginBottom="8dp">
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:enabled="false"
-            android:backgroundTint="#2E7D32"
-            android:textColor="@android:color/white"
-            android:text="✓ Valider la zone"/>
-    </LinearLayout>
+            android:orientation="vertical"
+            android:padding="8dp">
 
-    <!-- ═══════════════ Sessions (sauvegarde/reprise) ═══════════════ -->
-    <LinearLayout
+            <TextView
+                android:id="@+id/tv_zone_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:paddingBottom="6dp"
+                android:text="Aucune zone définie — touchez « Définir zone » pour commencer"/>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_define_zone"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="4dp"
+                    android:text="Définir zone"
+                    android:textSize="11sp"
+                    app:icon="@drawable/ic_edit"
+                    app:iconSize="16dp"/>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_undo_point"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="4dp"
+                    android:layout_marginEnd="4dp"
+                    android:enabled="false"
+                    android:text="Annuler"
+                    android:textSize="11sp"
+                    app:icon="@drawable/ic_undo"
+                    app:iconSize="16dp"/>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_reset_zone"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="4dp"
+                    android:enabled="false"
+                    android:text="Reset"
+                    android:textSize="11sp"
+                    android:textColor="@color/color_danger"
+                    app:iconTint="@color/color_danger"
+                    app:icon="@drawable/ic_delete"
+                    app:iconSize="16dp"/>
+            </LinearLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_validate_zone"
+                style="@style/Widget.DronePlanner.Button.Success"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:enabled="false"
+                android:text="Valider la zone"
+                app:icon="@drawable/ic_check"/>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- ═══════════════ Paramètres de vol ═══════════════ -->
+    <com.google.android.material.card.MaterialCardView
+        style="@style/Widget.DronePlanner.Card"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:padding="8dp">
+        android:layout_marginStart="8dp"
+        android:layout_marginEnd="8dp"
+        android:layout_marginBottom="8dp">
 
-        <Button
-            android:id="@+id/btn_save_session"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginEnd="4dp"
-            android:enabled="false"
-            android:text="💾 Sauvegarder session"/>
-
-        <Button
-            android:id="@+id/btn_load_session"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="4dp"
-            android:text="📂 Charger session"/>
-    </LinearLayout>
-
-    <TextView
-        android:id="@+id/tv_session_status"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp"
-        android:textSize="12sp"
-        android:textColor="#616161"
-        android:visibility="gone"/>
-
-    <!-- ─────────────── Sélecteur de mode TEST / PRODUCTION ─────────────── -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
-        android:paddingTop="8dp">
-
-        <RadioGroup
-            android:id="@+id/radio_flight_mode"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
+            android:orientation="vertical"
+            android:padding="12dp">
 
-            <RadioButton
-                android:id="@+id/radio_mode_test"
-                android:layout_width="0dp"
+            <!-- Mode TEST / PRODUCTION -->
+            <RadioGroup
+                android:id="@+id/radio_flight_mode"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:checked="true"
-                android:text="🧪 Mode TEST (sûr)"/>
+                android:orientation="horizontal">
 
-            <RadioButton
-                android:id="@+id/radio_mode_production"
-                android:layout_width="0dp"
+                <RadioButton
+                    android:id="@+id/radio_mode_test"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:checked="true"
+                    android:text="🧪 Mode TEST (sûr)"/>
+
+                <RadioButton
+                    android:id="@+id/radio_mode_production"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="🚀 Production"/>
+            </RadioGroup>
+
+            <TextView
+                android:id="@+id/tv_mode_warning"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="🚀 Production"/>
-        </RadioGroup>
-    </LinearLayout>
+                android:paddingTop="4dp"
+                android:textSize="12sp"
+                android:textColor="@color/color_danger"
+                android:text="Mode test : altitude/vitesse minimales sûres. Idéal pour le 1er vol terrain."/>
 
-    <TextView
-        android:id="@+id/tv_mode_warning"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
-        android:paddingTop="2dp"
-        android:textSize="12sp"
-        android:textColor="#B71C1C"
-        android:text="Mode test : altitude/vitesse minimales sûres. Idéal pour le 1er vol terrain."/>
+            <!-- Altitude -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:paddingTop="8dp"
+                android:gravity="center_vertical">
 
-    <!-- ─────────────── Réglage altitude ─────────────── -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
-        android:paddingTop="4dp"
-        android:gravity="center_vertical">
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Altitude :"
+                    android:textSize="13sp"/>
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Altitude :"
-            android:textSize="13sp"/>
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/seek_altitude"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:layout_marginEnd="8dp"
+                    android:valueFrom="20"
+                    android:valueTo="130"
+                    android:stepSize="1"
+                    android:value="80"
+                    app:tickVisible="false"
+                    app:thumbColor="@color/color_primary"
+                    app:trackColorActive="@color/color_primary"/>
 
-        <SeekBar
-            android:id="@+id/seek_altitude"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="8dp"
-            android:layout_marginEnd="8dp"
-            android:max="110"
-            android:progress="60"/>
-        <!-- progress mappé sur [20m ; 130m], voir code : valeur = 20 + progress -->
+                <TextView
+                    android:id="@+id/tv_altitude_value"
+                    android:layout_width="56dp"
+                    android:layout_height="wrap_content"
+                    android:text="80m"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="end"/>
+            </LinearLayout>
 
-        <TextView
-            android:id="@+id/tv_altitude_value"
-            android:layout_width="56dp"
-            android:layout_height="wrap_content"
-            android:text="80m"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            android:gravity="end"/>
-    </LinearLayout>
+            <!-- Vitesse -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
 
-    <!-- ─────────────── Réglage vitesse ─────────────── -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
-        android:paddingBottom="4dp"
-        android:gravity="center_vertical">
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Vitesse :"
+                    android:textSize="13sp"/>
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Vitesse :"
-            android:textSize="13sp"/>
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/seek_speed"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="8dp"
+                    android:layout_marginEnd="8dp"
+                    android:valueFrom="0.5"
+                    android:valueTo="15"
+                    android:stepSize="0.5"
+                    android:value="8"
+                    app:tickVisible="false"
+                    app:thumbColor="@color/color_secondary"
+                    app:trackColorActive="@color/color_secondary"/>
 
-        <SeekBar
-            android:id="@+id/seek_speed"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="8dp"
-            android:layout_marginEnd="8dp"
-            android:max="29"
-            android:progress="15"/>
-        <!-- progress en dixièmes de m/s décalé : valeur = 0.5 + progress*0.5, voir code -->
+                <TextView
+                    android:id="@+id/tv_speed_value"
+                    android:layout_width="56dp"
+                    android:layout_height="wrap_content"
+                    android:text="8 m/s"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:gravity="end"/>
+            </LinearLayout>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
 
-        <TextView
-            android:id="@+id/tv_speed_value"
-            android:layout_width="56dp"
-            android:layout_height="wrap_content"
-            android:text="8 m/s"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            android:gravity="end"/>
-    </LinearLayout>
-
+    <!-- ═══════════════ Actions ═══════════════ -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:padding="8dp"
-        android:paddingBottom="12dp">
+        android:paddingBottom="16dp">
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_generate_grid"
+            style="@style/Widget.Material3.Button"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:layout_marginEnd="4dp"
             android:enabled="false"
-            android:text="Générer grille"/>
+            android:text="Générer grille"
+            app:icon="@drawable/ic_grid_on"/>
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_start_mission"
+            style="@style/Widget.DronePlanner.Button.Success"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:layout_marginStart="4dp"
             android:enabled="false"
-            android:text="Lancer mission"/>
+            android:text="Lancer mission"
+            app:icon="@drawable/ic_flight_takeoff"/>
     </LinearLayout>
 
 </LinearLayout>

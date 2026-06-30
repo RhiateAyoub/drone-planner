@@ -13,9 +13,10 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.RadioGroup;
-import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import com.google.android.material.slider.Slider;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -84,19 +85,14 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     private TextView tvSessionStatus;
 
     private RadioGroup radioFlightMode;
-    private SeekBar seekAltitude;
-    private SeekBar seekSpeed;
+    private Slider seekAltitude;
+    private Slider seekSpeed;
     private TextView tvAltitudeValue;
     private TextView tvSpeedValue;
 
     private FlightSafetyConfig.FlightMode currentMode = FlightSafetyConfig.FlightMode.TEST;
     private float selectedAltitudeM = FlightSafetyConfig.TEST_DEFAULT_ALTITUDE_M;
     private float selectedSpeedMs = FlightSafetyConfig.TEST_DEFAULT_SPEED_MS;
-
-    // SeekBar altitude : progress [0..110] représente [20m..130m]
-    private static final int ALT_SEEK_OFFSET = (int) FlightSafetyConfig.MIN_ALTITUDE_SDK_M; // 20
-    // SeekBar vitesse : progress [0..29] représente [0.5..15.0] m/s par pas de 0.5
-    private static final float SPEED_SEEK_STEP = 0.5f;
 
     // Surface max raisonnable au-delà de laquelle on avertit en mode TEST
     private static final double SQM_PER_HECTARE = 10000.0;
@@ -536,33 +532,43 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     }
 
     private void syncSeekBarsFromSelectedValues() {
-        int altProgress = (int) (selectedAltitudeM - ALT_SEEK_OFFSET);
-        seekAltitude.setProgress(Math.max(0, Math.min(seekAltitude.getMax(), altProgress)));
-
-        int speedProgress = Math.round((selectedSpeedMs - FlightSafetyConfig.MIN_SPEED_MS) / SPEED_SEEK_STEP);
-        seekSpeed.setProgress(Math.max(0, Math.min(seekSpeed.getMax(), speedProgress)));
+        // Slider Material utilise directement des valeurs réelles (valueFrom/valueTo),
+        // plus besoin de mapping progress->valeur comme avec l'ancien SeekBar.
+        seekAltitude.setValue(clampToSliderRange(selectedAltitudeM,
+                seekAltitude.getValueFrom(), seekAltitude.getValueTo()));
+        seekSpeed.setValue(clampToSliderRange(selectedSpeedMs,
+                seekSpeed.getValueFrom(), seekSpeed.getValueTo()));
 
         updateAltitudeLabel();
         updateSpeedLabel();
     }
 
+    /** Évite une IllegalArgumentException si jamais une valeur calculée sort des bornes du Slider. */
+    private float clampToSliderRange(float value, float from, float to) {
+        return Math.max(from, Math.min(to, value));
+    }
+
     // ─────────────────────────────────────────────────────────────────
-    // SeekBars altitude / vitesse avec garde-fous
+    // Sliders altitude / vitesse avec garde-fous
     // ─────────────────────────────────────────────────────────────────
 
     private void setupAltitudeSeekBar() {
-        seekAltitude.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+        // addOnChangeListener : appelé à chaque mouvement, même pendant le glissement —
+        // équivalent de l'ancien onProgressChanged(). Met à jour le libellé en direct.
+        seekAltitude.addOnChangeListener((slider, value, fromUser) -> {
+            selectedAltitudeM = value;
+            updateAltitudeLabel();
+        });
+
+        // addOnSliderTouchListener : équivalent de onStartTrackingTouch/onStopTrackingTouch
+        // de l'ancien SeekBar — onStopTrackingTouch est le moment où on valide vraiment
+        // la valeur (garde-fou sécurité) et où on invalide la grille déjà générée.
+        seekAltitude.addOnSliderTouchListener(new Slider.OnSliderTouchListener() {
             @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                selectedAltitudeM = ALT_SEEK_OFFSET + progress;
-                updateAltitudeLabel();
-            }
+            public void onStartTrackingTouch(Slider slider) {}
 
             @Override
-            public void onStartTrackingTouch(SeekBar seekBar) {}
-
-            @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {
+            public void onStopTrackingTouch(Slider slider) {
                 FlightSafetyConfig.ValidationResult result =
                         FlightSafetyConfig.validateAltitude(selectedAltitudeM);
                 if (!result.valid) {
@@ -578,18 +584,17 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     }
 
     private void setupSpeedSeekBar() {
-        seekSpeed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+        seekSpeed.addOnChangeListener((slider, value, fromUser) -> {
+            selectedSpeedMs = value;
+            updateSpeedLabel();
+        });
+
+        seekSpeed.addOnSliderTouchListener(new Slider.OnSliderTouchListener() {
             @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                selectedSpeedMs = FlightSafetyConfig.MIN_SPEED_MS + progress * SPEED_SEEK_STEP;
-                updateSpeedLabel();
-            }
+            public void onStartTrackingTouch(Slider slider) {}
 
             @Override
-            public void onStartTrackingTouch(SeekBar seekBar) {}
-
-            @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {
+            public void onStopTrackingTouch(Slider slider) {
                 FlightSafetyConfig.ValidationResult result =
                         FlightSafetyConfig.validateSpeed(selectedSpeedMs);
                 if (!result.valid) {
@@ -601,6 +606,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             }
         });
     }
+
 
     private void updateAltitudeLabel() {
         tvAltitudeValue.setText(String.format(Locale.FRANCE, "%.0fm", selectedAltitudeM));
@@ -824,6 +830,12 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         tvWaypointCount.setVisibility(View.VISIBLE);
         btnStartMission.setEnabled(total > 0);
         btnSaveSession.setEnabled(total > 0);
+        // Bug corrigé : clearZoneCompletely() (appelé plus haut dans doLoadSession())
+        // désactive btnGenerateGrid sans que rien ne le réactive ensuite. Sans cette
+        // ligne, l'utilisateur ne peut plus régénérer la grille après avoir chargé une
+        // session, même pour juste changer l'altitude/vitesse/mode sur la même zone —
+        // le bouton restait grisé alors que la zone chargée est parfaitement valide.
+        btnGenerateGrid.setEnabled(true);
 
         // Si la session reprise a déjà au moins une mission terminée, on parle de
         // "continuer" plutôt que de "lancer", pour que ce soit immédiatement clair

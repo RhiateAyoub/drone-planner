@@ -7,12 +7,14 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.widget.Button;
-import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.google.android.material.tabs.TabLayout;
+
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 
 import com.google.android.gms.maps.CameraUpdateFactory;
 import com.google.android.gms.maps.GoogleMap;
@@ -81,7 +83,7 @@ public class MissionActivity extends AppCompatActivity implements OnMapReadyCall
             tvTelemFlightMode, tvTelemMotors, tvTelemAlert;
 
     // Carte de suivi temps réel du drone (alternative aux logs, via toggle)
-    private RadioGroup radioViewToggle;
+    private TabLayout tabLayout;
     private View mapContainer;
     private TextView tvMapNoPosition;
     private GoogleMap mMap;
@@ -138,7 +140,7 @@ public class MissionActivity extends AppCompatActivity implements OnMapReadyCall
         tvTelemMotors     = findViewById(R.id.tv_telemetry_motors);
         tvTelemAlert      = findViewById(R.id.tv_telemetry_alert);
 
-        radioViewToggle  = findViewById(R.id.radio_view_toggle);
+        tabLayout        = findViewById(R.id.tab_layout);
         mapContainer     = findViewById(R.id.map_container);
         tvMapNoPosition  = findViewById(R.id.tv_map_no_position);
 
@@ -197,10 +199,19 @@ public class MissionActivity extends AppCompatActivity implements OnMapReadyCall
         btnMissionNext.setOnClickListener(v -> selectMission(selectedMissionIndex + 1));
         btnStop.setEnabled(false);
 
-        radioViewToggle.setOnCheckedChangeListener((group, checkedId) -> {
-            boolean showMap = checkedId == R.id.radio_view_map;
-            mapContainer.setVisibility(showMap ? View.VISIBLE : View.GONE);
-            scrollView.setVisibility(showMap ? View.GONE : View.VISIBLE);
+        tabLayout.addOnTabSelectedListener(new TabLayout.OnTabSelectedListener() {
+            @Override
+            public void onTabSelected(TabLayout.Tab tab) {
+                boolean showMap = tab.getPosition() == 1;
+                mapContainer.setVisibility(showMap ? View.VISIBLE : View.GONE);
+                scrollView.setVisibility(showMap ? View.GONE : View.VISIBLE);
+            }
+
+            @Override
+            public void onTabUnselected(TabLayout.Tab tab) {}
+
+            @Override
+            public void onTabReselected(TabLayout.Tab tab) {}
         });
 
         SupportMapFragment mapFragment = (SupportMapFragment)
@@ -422,14 +433,17 @@ public class MissionActivity extends AppCompatActivity implements OnMapReadyCall
                     tvTelemFlightMode.setText(snap.flightModeString);
                     tvTelemMotors.setText(snap.motorsOn ? (snap.isFlying ? "EN VOL" : "ARMÉS") : "ARRÊTÉS");
 
-                    // Couleur batterie selon seuils
+                    // Couleur batterie selon seuils (ressources colors.xml, cohérent avec le
+                    // reste de la palette de l'app plutôt que des couleurs en dur dispersées).
+                    // MissionActivity.this requis ici : "this" dans cette classe anonyme
+                    // TelemetryListener référence l'instance du listener, pas l'Activity.
                     if (snap.batteryPercent >= 0) {
                         if (snap.batteryPercent <= FlightSafetyConfig.BATTERY_CRITICAL_PERCENT) {
-                            tvTelemBattery.setTextColor(Color.parseColor("#FF5252"));
+                            tvTelemBattery.setTextColor(ContextCompat.getColor(MissionActivity.this, R.color.color_danger));
                         } else if (snap.batteryPercent <= FlightSafetyConfig.BATTERY_AUTO_RTH_PERCENT) {
-                            tvTelemBattery.setTextColor(Color.parseColor("#FFC107"));
+                            tvTelemBattery.setTextColor(ContextCompat.getColor(MissionActivity.this, R.color.color_warning));
                         } else {
-                            tvTelemBattery.setTextColor(Color.WHITE);
+                            tvTelemBattery.setTextColor(ContextCompat.getColor(MissionActivity.this, R.color.color_telemetry_text));
                         }
                     }
 
@@ -599,17 +613,17 @@ public class MissionActivity extends AppCompatActivity implements OnMapReadyCall
                 allMissions.get(selectedMissionIndex), missionSpeedMs);
         if (isDone) {
             tvMissionState.setText("✅ Terminée");
-            tvMissionState.setTextColor(Color.parseColor("#2E7D32"));
+            tvMissionState.setTextColor(ContextCompat.getColor(this, R.color.color_mission_done));
         } else {
             String stateText = "⬜ Non commencée — " + wpCount + " waypoints — ~" +
                     est.formatDuration() + " de vol estimé";
             tvMissionState.setText(stateText);
             if (est.exceedsBatteryCapacity) {
-                tvMissionState.setTextColor(Color.parseColor("#B71C1C"));
+                tvMissionState.setTextColor(ContextCompat.getColor(this, R.color.color_danger));
             } else if (est.exceedsWarningThreshold) {
-                tvMissionState.setTextColor(Color.parseColor("#E65100"));
+                tvMissionState.setTextColor(ContextCompat.getColor(this, R.color.color_warning));
             } else {
-                tvMissionState.setTextColor(Color.parseColor("#424242"));
+                tvMissionState.setTextColor(ContextCompat.getColor(this, R.color.color_mission_pending));
             }
         }
 

@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
+    android:background="@color/color_background"
     android:fitsSystemWindows="true">
 
     <!-- Bloc supérieur non scrollable : statut, sélecteur de mission, télémétrie.
@@ -11,9 +13,9 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:paddingTop="16dp">
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="12dp">
 
         <TextView
             android:id="@+id/tv_status"
@@ -22,240 +24,314 @@
             android:text="En attente..."
             android:textSize="16sp"
             android:textStyle="bold"
+            android:textColor="@color/color_primary"
             android:paddingBottom="8dp"/>
 
         <!-- ═══════════════ Sélecteur de mission (manuel, pas d'enchaînement auto) ═══════════════ -->
-        <LinearLayout
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.DronePlanner.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:background="#ECEFF1"
-            android:padding="10dp"
             android:layout_marginBottom="8dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical">
+                android:orientation="vertical"
+                android:padding="8dp">
 
-                <Button
-                    android:id="@+id/btn_mission_prev"
-                    android:layout_width="wrap_content"
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="◀"
-                    android:minWidth="0dp"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"/>
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_mission_prev"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="◀"
+                        android:minWidth="0dp"
+                        android:insetLeft="0dp"
+                        android:insetRight="0dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"/>
+
+                    <TextView
+                        android:id="@+id/tv_mission_selector"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:text="Mission 1 / 1"/>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_mission_next"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="▶"
+                        android:minWidth="0dp"
+                        android:insetLeft="0dp"
+                        android:insetRight="0dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"/>
+                </LinearLayout>
 
                 <TextView
-                    android:id="@+id/tv_mission_selector"
-                    android:layout_width="0dp"
+                    android:id="@+id/tv_mission_state"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
+                    android:layout_marginTop="4dp"
                     android:gravity="center"
-                    android:textSize="15sp"
-                    android:textStyle="bold"
-                    android:text="Mission 1 / 1"/>
+                    android:textSize="13sp"
+                    android:text="⬜ Non commencée — 0 waypoints"/>
 
-                <Button
-                    android:id="@+id/btn_mission_next"
-                    android:layout_width="wrap_content"
+                <TextView
+                    android:id="@+id/tv_global_progress"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="▶"
-                    android:minWidth="0dp"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"/>
+                    android:layout_marginTop="2dp"
+                    android:gravity="center"
+                    android:textSize="12sp"
+                    android:textColor="@color/color_mission_pending"
+                    android:text="0/0 missions terminées"/>
             </LinearLayout>
-
-            <TextView
-                android:id="@+id/tv_mission_state"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:gravity="center"
-                android:textSize="13sp"
-                android:text="⬜ Non commencée — 0 waypoints"/>
-
-            <TextView
-                android:id="@+id/tv_global_progress"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:gravity="center"
-                android:textSize="12sp"
-                android:textColor="#616161"
-                android:text="0/0 missions terminées"/>
-        </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
         <!-- ═══════════════ Panel télémétrie temps réel ═══════════════ -->
-        <LinearLayout
+        <com.google.android.material.card.MaterialCardView
             android:id="@+id/panel_telemetry"
+            style="@style/Widget.DronePlanner.TelemetryCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:background="#1A237E"
-            android:padding="10dp"
             android:layout_marginBottom="8dp">
 
-            <TextView
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="📡 TÉLÉMÉTRIE DRONE"
-                android:textColor="@android:color/white"
-                android:textStyle="bold"
-                android:textSize="13sp"
-                android:paddingBottom="6dp"/>
-
-            <GridLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:columnCount="2">
+                android:orientation="vertical"
+                android:padding="12dp">
 
                 <TextView
-                    android:layout_width="0dp"
-                    android:layout_columnWeight="1"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Altitude :"
-                    android:textColor="@android:color/white" android:textSize="13sp"/>
-                <TextView
-                    android:id="@+id/tv_telemetry_altitude"
-                    android:layout_width="0dp"
-                    android:layout_columnWeight="1"
+                    android:text="TÉLÉMÉTRIE EN DIRECT"
+                    android:textColor="@color/color_telemetry_label"
+                    android:textStyle="bold"
+                    android:textSize="10sp"
+                    android:letterSpacing="0.1"
+                    android:textAllCaps="true"
+                    android:paddingBottom="8dp"/>
+
+                <GridLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="— m"
-                    android:textColor="@android:color/white" android:textStyle="bold" android:textSize="13sp"/>
+                    android:columnCount="3">
+
+                    <!-- Altitude -->
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingEnd="4dp"
+                        android:paddingBottom="10dp">
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="🔼 ALT"
+                            android:textColor="@color/color_telemetry_label"
+                            android:textSize="9sp"/>
+                        <TextView
+                            android:id="@+id/tv_telemetry_altitude"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="— m"
+                            android:textColor="@color/color_telemetry_text"
+                            android:textStyle="bold"
+                            android:textSize="14sp"/>
+                    </LinearLayout>
+
+                    <!-- Vitesse -->
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingStart="4dp"
+                        android:paddingEnd="4dp"
+                        android:paddingBottom="10dp">
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="💨 VIT"
+                            android:textColor="@color/color_telemetry_label"
+                            android:textSize="9sp"/>
+                        <TextView
+                            android:id="@+id/tv_telemetry_speed"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="— m/s"
+                            android:textColor="@color/color_telemetry_text"
+                            android:textStyle="bold"
+                            android:textSize="14sp"/>
+                    </LinearLayout>
+
+                    <!-- Batterie -->
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingStart="4dp"
+                        android:paddingBottom="10dp">
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="🔋 BAT"
+                            android:textColor="@color/color_telemetry_label"
+                            android:textSize="9sp"/>
+                        <TextView
+                            android:id="@+id/tv_telemetry_battery"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="— %"
+                            android:textColor="@color/color_telemetry_text"
+                            android:textStyle="bold"
+                            android:textSize="14sp"/>
+                    </LinearLayout>
+
+                    <!-- GPS -->
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingEnd="4dp">
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="🛰 GPS"
+                            android:textColor="@color/color_telemetry_label"
+                            android:textSize="9sp"/>
+                        <TextView
+                            android:id="@+id/tv_telemetry_gps"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="— sats"
+                            android:textColor="@color/color_telemetry_text"
+                            android:textStyle="bold"
+                            android:textSize="14sp"/>
+                    </LinearLayout>
+
+                    <!-- Mode vol -->
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingStart="4dp"
+                        android:paddingEnd="4dp">
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="✈ MODE"
+                            android:textColor="@color/color_telemetry_label"
+                            android:textSize="9sp"/>
+                        <TextView
+                            android:id="@+id/tv_telemetry_flightmode"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="—"
+                            android:textColor="@color/color_telemetry_text"
+                            android:textStyle="bold"
+                            android:textSize="14sp"/>
+                    </LinearLayout>
+
+                    <!-- Moteurs -->
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_columnWeight="1"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingStart="4dp">
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="⚙ MOTEURS"
+                            android:textColor="@color/color_telemetry_label"
+                            android:textSize="9sp"/>
+                        <TextView
+                            android:id="@+id/tv_telemetry_motors"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="—"
+                            android:textColor="@color/color_telemetry_text"
+                            android:textStyle="bold"
+                            android:textSize="14sp"/>
+                    </LinearLayout>
+                </GridLayout>
 
                 <TextView
-                    android:layout_width="0dp"
-                    android:layout_columnWeight="1"
+                    android:id="@+id/tv_telemetry_alert"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Vitesse :"
-                    android:textColor="@android:color/white" android:textSize="13sp"/>
-                <TextView
-                    android:id="@+id/tv_telemetry_speed"
-                    android:layout_width="0dp"
-                    android:layout_columnWeight="1"
-                    android:layout_height="wrap_content"
-                    android:text="— m/s"
-                    android:textColor="@android:color/white" android:textStyle="bold" android:textSize="13sp"/>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_columnWeight="1"
-                    android:layout_height="wrap_content"
-                    android:text="Batterie :"
-                    android:textColor="@android:color/white" android:textSize="13sp"/>
-                <TextView
-                    android:id="@+id/tv_telemetry_battery"
-                    android:layout_width="0dp"
-                    android:layout_columnWeight="1"
-                    android:layout_height="wrap_content"
-                    android:text="— %"
-                    android:textColor="@android:color/white" android:textStyle="bold" android:textSize="13sp"/>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_columnWeight="1"
-                    android:layout_height="wrap_content"
-                    android:text="GPS :"
-                    android:textColor="@android:color/white" android:textSize="13sp"/>
-                <TextView
-                    android:id="@+id/tv_telemetry_gps"
-                    android:layout_width="0dp"
-                    android:layout_columnWeight="1"
-                    android:layout_height="wrap_content"
-                    android:text="— sats"
-                    android:textColor="@android:color/white" android:textStyle="bold" android:textSize="13sp"/>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_columnWeight="1"
-                    android:layout_height="wrap_content"
-                    android:text="Mode vol :"
-                    android:textColor="@android:color/white" android:textSize="13sp"/>
-                <TextView
-                    android:id="@+id/tv_telemetry_flightmode"
-                    android:layout_width="0dp"
-                    android:layout_columnWeight="1"
-                    android:layout_height="wrap_content"
-                    android:text="—"
-                    android:textColor="@android:color/white" android:textStyle="bold" android:textSize="13sp"/>
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_columnWeight="1"
-                    android:layout_height="wrap_content"
-                    android:text="Moteurs :"
-                    android:textColor="@android:color/white" android:textSize="13sp"/>
-                <TextView
-                    android:id="@+id/tv_telemetry_motors"
-                    android:layout_width="0dp"
-                    android:layout_columnWeight="1"
-                    android:layout_height="wrap_content"
-                    android:text="—"
-                    android:textColor="@android:color/white" android:textStyle="bold" android:textSize="13sp"/>
-            </GridLayout>
-
-            <TextView
-                android:id="@+id/tv_telemetry_alert"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text=""
-                android:textColor="#FFEB3B"
-                android:textStyle="bold"
-                android:textSize="13sp"
-                android:visibility="gone"/>
-        </LinearLayout>
+                    android:layout_marginTop="4dp"
+                    android:text=""
+                    android:textColor="#FF5252"
+                    android:textStyle="bold"
+                    android:textSize="13sp"
+                    android:visibility="gone"/>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
 
-    <!-- ═══════════════ Toggle Logs / Carte ═══════════════ -->
-    <LinearLayout
+    <!-- ═══════════════ Toggle Logs / Carte (TabLayout Material) ═══════════════ -->
+    <com.google.android.material.tabs.TabLayout
+        android:id="@+id/tab_layout"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="4dp">
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginBottom="4dp"
+        app:tabMode="fixed"
+        app:tabGravity="fill"
+        app:tabIndicatorColor="@color/color_primary"
+        app:tabSelectedTextColor="@color/color_primary"
+        app:tabTextColor="@color/color_mission_pending"
+        app:tabIconTint="@color/tab_icon_tint"
+        app:tabIconTintMode="src_in">
 
-        <RadioGroup
-            android:id="@+id/radio_view_toggle"
-            android:layout_width="match_parent"
+        <com.google.android.material.tabs.TabItem
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
+            android:icon="@drawable/ic_list"
+            android:text="Logs"/>
 
-            <RadioButton
-                android:id="@+id/radio_view_logs"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:checked="true"
-                android:text="📝 Logs"/>
+        <com.google.android.material.tabs.TabItem
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:icon="@drawable/ic_map"
+            android:text="Carte"/>
+    </com.google.android.material.tabs.TabLayout>
 
-            <RadioButton
-                android:id="@+id/radio_view_map"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="🗺 Carte (suivi drone)"/>
-        </RadioGroup>
-    </LinearLayout>
-
-    <!-- ═══════════════ Logs : SEULE zone scrollable de l'écran, prend tout l'espace
-         restant disponible (layout_weight=1) au lieu d'une hauteur fixe. Plus de
-         ScrollView imbriquée dans une autre ScrollView — c'était la cause du bug de
-         scroll bloqué (un geste sur la zone de logs était capté de façon incohérente
-         entre les deux ScrollView en conflit). ═══════════════ -->
+    <!-- ═══════════════ Zone de contenu : logs OU carte, jamais les deux en même
+         temps. Une seule ScrollView dans tout le fichier (scroll_logs) — ne pas
+         en imbriquer une seconde, bug déjà rencontré et documenté dans le handoff.
+         ═══════════════ -->
     <ScrollView
         android:id="@+id/scroll_logs"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:background="#F5F5F5"
+        android:background="@color/color_surface"
         android:padding="8dp"
-        android:layout_marginStart="16dp"
-        android:layout_marginEnd="16dp">
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp">
 
         <TextView
             android:id="@+id/tv_logs"
@@ -265,16 +341,13 @@
             android:textSize="11sp"/>
     </ScrollView>
 
-    <!-- ═══════════════ Carte de suivi temps réel du drone — alternative aux logs,
-         basculée via le RadioGroup ci-dessus. GONE par défaut (logs visibles d'abord),
-         occupe le même espace (layout_weight=1) que la ScrollView de logs. ═══════════════ -->
     <RelativeLayout
         android:id="@+id/map_container"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:layout_marginStart="16dp"
-        android:layout_marginEnd="16dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
         android:visibility="gone">
 
         <fragment
@@ -287,24 +360,26 @@
             android:id="@+id/tv_map_no_position"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_alignParentTop="true"
-            android:background="#CCB71C1C"
+            android:layout_centerInParent="true"
+            android:background="#CC000000"
             android:padding="8dp"
-            android:textColor="@android:color/white"
+            android:textColor="@color/white"
             android:textSize="12sp"
             android:gravity="center"
             android:text="⚠ Position GPS du drone pas encore disponible"
             android:visibility="gone"/>
     </RelativeLayout>
 
-    <Button
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_export"
+        style="@style/Widget.Material3.Button.OutlinedButton"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginEnd="16dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
         android:layout_marginTop="8dp"
-        android:text="📤 Exporter logs + GeoJSON"/>
+        android:text="Exporter logs + GeoJSON"
+        app:icon="@drawable/ic_file_download"/>
 
     <!-- ═══════════════ Zone de contrôle (toujours visible, hors scroll) ═══════════════ -->
     <LinearLayout
@@ -312,7 +387,7 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:padding="12dp"
-        android:background="#FFFFFF"
+        android:background="@color/color_surface"
         android:elevation="8dp">
 
         <LinearLayout
@@ -320,42 +395,56 @@
             android:layout_height="wrap_content"
             android:orientation="horizontal">
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_upload_start"
+                style="@style/Widget.Material3.Button"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:layout_marginEnd="4dp"
-                android:text="Upload + Démarrer"/>
+                android:text="Upload + Démarrer"
+                android:textSize="12sp"
+                app:icon="@drawable/ic_upload"
+                app:iconSize="18dp"/>
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_stop"
+                style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:layout_marginStart="4dp"
                 android:enabled="false"
-                android:backgroundTint="#E65100"
-                android:text="⏹ STOP (hover)"/>
+                android:text="Stop"
+                android:textSize="12sp"
+                android:textColor="@color/color_warning"
+                app:strokeColor="@color/color_warning"
+                app:iconTint="@color/color_warning"
+                app:icon="@drawable/ic_stop"
+                app:iconSize="18dp"/>
         </LinearLayout>
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_simulate"
+            style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="⚡ Simuler cette mission (sans drone)"/>
+            android:text="Simuler cette mission (sans drone)"
+            android:textSize="13sp"
+            app:icon="@drawable/ic_bolt"/>
 
         <!-- RTH : toujours actif, séparé visuellement, accessible à tout moment -->
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_rth"
+            style="@style/Widget.DronePlanner.Button.Danger"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:backgroundTint="#B71C1C"
-            android:textColor="@android:color/white"
+            android:text="RTH — RETOUR IMMÉDIAT D'URGENCE"
             android:textStyle="bold"
-            android:text="🏠 RTH — RETOUR IMMÉDIAT D'URGENCE"/>
+            app:icon="@drawable/ic_home"
+            app:iconGravity="textStart"/>
 
         <TextView
             android:layout_width="match_parent"
@@ -363,7 +452,7 @@
             android:layout_marginTop="4dp"
             android:text="Le RTH est disponible à tout moment, même hors mission. Reprenez le contrôle manuel via la télécommande (switch P/S) si besoin."
             android:textSize="11sp"
-            android:textColor="#616161"/>
+            android:textColor="@color/color_mission_pending"/>
     </LinearLayout>
 
 </LinearLayout>
