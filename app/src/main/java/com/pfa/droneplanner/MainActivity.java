@@ -9,6 +9,7 @@ import android.location.Location;
 import android.location.LocationManager;
 import android.os.Bundle;
 import android.text.InputType;
+import android.util.Log;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -44,8 +45,50 @@ import java.util.List;
 import java.util.Locale;
 
 import dji.common.mission.waypoint.Waypoint;
+import dji.sdk.sdkmanager.DJISDKManager;
+
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.os.AsyncTask;
+import android.os.Build;
+import android.widget.Toast;
+
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import dji.common.error.DJIError;
+import dji.common.error.DJISDKError;
+import dji.sdk.base.BaseComponent;
+import dji.sdk.base.BaseProduct;
+import dji.sdk.sdkmanager.DJISDKInitEvent;
+import dji.sdk.sdkmanager.DJISDKManager;
 
 public class MainActivity extends AppCompatActivity implements OnMapReadyCallback {
+
+    private static final String TAG = "MainActivity";
+
+    private static final String[] REQUIRED_PERMISSION_LIST = new String[]{
+            Manifest.permission.VIBRATE,
+            Manifest.permission.INTERNET,
+            Manifest.permission.ACCESS_WIFI_STATE,
+            Manifest.permission.WAKE_LOCK,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.ACCESS_NETWORK_STATE,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.CHANGE_WIFI_STATE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            Manifest.permission.BLUETOOTH,
+            Manifest.permission.BLUETOOTH_ADMIN,
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.READ_PHONE_STATE,
+    };
+    private final List<String> missingPermission = new ArrayList<>();
+    private final AtomicBoolean isRegistrationInProgress = new AtomicBoolean(false);
+    private static final int REQUEST_PERMISSION_CODE = 12345;
 
     private static final int REQUEST_LOCATION_PERMISSION = 101;
 
@@ -102,6 +145,14 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        // Enregistrement SDK DJI : passe par la vérification des permissions runtime
+        // d'abord, requis par le tutoriel officiel DJI pour Android 6.0+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            checkAndRequestPermissions();
+        } else {
+            startSDKRegistration();
+        }
+
         btnGenerateGrid  = findViewById(R.id.btn_generate_grid);
         btnStartMission  = findViewById(R.id.btn_start_mission);
         btnDefineZone    = findViewById(R.id.btn_define_zone);
@@ -147,6 +198,118 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         btnLoadSession.setOnClickListener(v -> promptLoadSession());
     }
 
+    /**
+     * Vérifie les permissions requises par le SDK DJI, les demande si manquantes.
+     */
+    private void checkAndRequestPermissions() {
+        for (String eachPermission : REQUIRED_PERMISSION_LIST) {
+            if (ContextCompat.checkSelfPermission(this, eachPermission)
+                    != PackageManager.PERMISSION_GRANTED) {
+                missingPermission.add(eachPermission);
+            }
+        }
+        if (missingPermission.isEmpty()) {
+            startSDKRegistration();
+        } else {
+            Toast.makeText(this, "Permissions requises pour le SDK DJI",
+                    Toast.LENGTH_SHORT).show();
+            ActivityCompat.requestPermissions(this,
+                    missingPermission.toArray(new String[0]),
+                    REQUEST_PERMISSION_CODE);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode,
+                                           String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_PERMISSION_CODE) {
+            for (int i = grantResults.length - 1; i >= 0; i--) {
+                if (grantResults[i] == PackageManager.PERMISSION_GRANTED) {
+                    missingPermission.remove(permissions[i]);
+                }
+            }
+        }
+        if (missingPermission.isEmpty()) {
+            startSDKRegistration();
+        } else {
+            Toast.makeText(this, "Permissions manquantes — SDK DJI non initialisé",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /**
+     * Enregistre l'app auprès du SDK DJI. Protégé par isRegistrationInProgress
+     * (AtomicBoolean) pour ne jamais enregistrer deux fois — remplace le
+     * hasSDKRegistered() déprécié en s'appuyant uniquement sur le callback
+     * onRegister() pour connaître l'état réel de l'enregistrement.
+     */
+    private void startSDKRegistration() {
+        if (isRegistrationInProgress.compareAndSet(false, true)) {
+            AsyncTask.execute(() -> {
+                Log.d(TAG, "Enregistrement SDK DJI en cours...");
+                DJISDKManager.getInstance().registerApp(
+                        MainActivity.this.getApplicationContext(),
+                        new DJISDKManager.SDKManagerCallback() {
+
+                            @Override
+                            public void onRegister(DJIError djiError) {
+                                if (djiError == DJISDKError.REGISTRATION_SUCCESS) {
+                                    Log.d(TAG, "SDK enregistré avec succès");
+                                    DJISDKManager.getInstance().startConnectionToProduct();
+                                    runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                                            "SDK DJI enregistré", Toast.LENGTH_SHORT).show());
+                                } else {
+                                    Log.e(TAG, "Échec enregistrement : "
+                                            + (djiError != null ? djiError.getDescription() : "inconnu"));
+                                    runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                                            "Échec enregistrement SDK — vérifiez la clé et internet",
+                                            Toast.LENGTH_LONG).show());
+                                    // Permet un nouvel essai si l'enregistrement échoue
+                                    isRegistrationInProgress.set(false);
+                                }
+                            }
+
+                            @Override
+                            public void onProductDisconnect() {
+                                Log.d(TAG, "Drone déconnecté");
+                            }
+
+                            @Override
+                            public void onProductConnect(BaseProduct product) {
+                                if (product != null) {
+                                    Log.d(TAG, "Drone connecté : " + product.getModel());
+                                }
+                            }
+
+                            @Override
+                            public void onProductChanged(BaseProduct product) {
+                                Log.d(TAG, "Produit changé : "
+                                        + (product != null ? product.getModel() : "null"));
+                            }
+
+                            @Override
+                            public void onComponentChange(BaseProduct.ComponentKey key,
+                                                          BaseComponent oldComponent,
+                                                          BaseComponent newComponent) {
+                                Log.d(TAG, "Composant changé : " + key.name());
+                            }
+
+                            @Override
+                            public void onInitProcess(DJISDKInitEvent event, int totalProcess) {
+                                Log.d(TAG, "Init SDK : " + event.getInitializationState());
+                            }
+
+                            @Override
+                            public void onDatabaseDownloadProgress(long current, long total) {
+                                Log.d(TAG, "DB : " + current + "/" + total);
+                            }
+                        });
+            });
+        }
+    }
+
     // ─────────────────────────────────────────────────────────────────
     // Carte — initialisation et centrage GPS
     // ─────────────────────────────────────────────────────────────────
@@ -176,21 +339,6 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         ActivityCompat.requestPermissions(this,
                 new String[]{Manifest.permission.ACCESS_FINE_LOCATION},
                 REQUEST_LOCATION_PERMISSION);
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQUEST_LOCATION_PERMISSION
-                && grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            enableMyLocationLayer();
-            centerOnLastKnownLocation();
-        } else {
-            Toast.makeText(this,
-                    "Permission de localisation refusée : centrez la carte manuellement sur la zone.",
-                    Toast.LENGTH_LONG).show();
-        }
     }
 
     private void enableMyLocationLayer() {

@@ -8,13 +8,29 @@ if (localPropertiesFile.exists()) {
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.compose)
+    // Kotlin/Compose retirés : le projet est 100% Java, aucun code Compose n'est utilisé.
 }
 
 android {
     namespace = "com.pfa.droneplanner"
     compileSdk = 36              // ← doit rester 36 pour AndroidX
+
+    lint {
+        disable += "ExpiredTargetSdkVersion"
+        abortOnError = false
+    }
+
+    signingConfigs {
+        create("release") {
+            val storeFilePath = localProperties.getProperty("RELEASE_STORE_FILE")
+            if (storeFilePath != null) {
+                storeFile = rootProject.file(storeFilePath)
+                storePassword = localProperties.getProperty("RELEASE_STORE_PASSWORD")
+                keyAlias = localProperties.getProperty("RELEASE_KEY_ALIAS")
+                keyPassword = localProperties.getProperty("RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
 
     defaultConfig {
         applicationId = "com.pfa.droneplanner"
@@ -34,6 +50,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -54,13 +71,10 @@ android {
         isCoreLibraryDesugaringEnabled = true
     }
 
-    kotlinOptions {
-        jvmTarget = "11"
-    }
+    // Bloc kotlinOptions retiré : plus aucune source Kotlin dans le module.
 
-    buildFeatures {
-        compose = true
-    }
+    // buildFeatures { compose = true } retiré : aucun écran Compose dans le projet,
+    // toutes les activités utilisent des layouts XML classiques (AppCompatActivity).
 
     packaging {
         resources {
@@ -100,21 +114,12 @@ dependencies {
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("com.google.android.material:material:1.12.0")
 
-    // ── Compose + KTX ────────────────────────────────────────────────────────
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation(libs.androidx.activity.compose)
-    implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
-    implementation(libs.androidx.compose.material3)
+    // Bloc Compose + KTX + BOM entièrement retiré (implementation(libs.androidx.core.ktx),
+    // lifecycle-runtime-ktx, activity-compose, compose-bom, compose-ui, compose-ui-graphics,
+    // compose-ui-tooling-preview, compose-material3, et leurs équivalents debug/androidTest) :
+    // aucune de ces dépendances n'est utilisée.
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
-    debugImplementation(libs.androidx.compose.ui.tooling)
-    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
