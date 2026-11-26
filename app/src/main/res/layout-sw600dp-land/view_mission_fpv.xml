@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<com.pfa.droneplanner.DraggableResizableFpvLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/card_fpv_window"
+    android:layout_width="360dp"
+    android:layout_height="320dp"
+    android:layout_gravity="top|start"
+    android:layout_marginStart="16dp"
+    android:layout_marginTop="16dp">
+
+    <com.google.android.material.card.MaterialCardView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_margin="2dp"
+        app:cardBackgroundColor="@color/color_surface"
+        app:cardCornerRadius="18dp"
+        app:cardElevation="10dp"
+        app:strokeColor="@color/color_primary"
+        app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:padding="8dp">
+
+            <!-- Faire glisser cette barre pour déplacer toute la fenêtre FPV. -->
+            <LinearLayout
+                android:id="@+id/fpv_drag_handle"
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="6dp"
+                android:paddingEnd="38dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Caméra FPV"
+                    android:textColor="@color/color_text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Déplacer"
+                    android:textColor="@color/color_text_secondary"
+                    android:textSize="10sp" />
+            </LinearLayout>
+
+            <!-- La vidéo prend tout l'espace supplémentaire lorsque la fenêtre grandit. -->
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:background="@android:color/black">
+
+                <TextureView
+                    android:id="@+id/texture_fpv"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+
+                <TextView
+                    android:id="@+id/tv_fpv_placeholder"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:text="Flux vidéo DJI"
+                    android:textColor="@android:color/white"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/tv_fpv_status"
+                android:layout_width="match_parent"
+                android:layout_height="28dp"
+                android:gravity="center_vertical"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="Vidéo désactivée"
+                android:textColor="@color/color_text_secondary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- Tirer cette poignée vers le bas/droite pour agrandir ou réduire la fenêtre. -->
+    <TextView
+        android:id="@+id/fpv_resize_handle"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_gravity="bottom|end"
+        android:background="@color/color_surface"
+        android:gravity="center"
+        android:text="↘"
+        android:textColor="@color/color_primary_dark"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:elevation="12dp" />
+
+</com.pfa.droneplanner.DraggableResizableFpvLayout>

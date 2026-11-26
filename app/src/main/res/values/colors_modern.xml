@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="dp_bg">#F3F6FA</color>
+    <color name="dp_bg_secondary">#EAF0F7</color>
+    <color name="dp_surface">#FFFFFF</color>
+    <color name="dp_surface_high">#FFFFFF</color>
+    <color name="dp_surface_soft">#EDF3FB</color>
+    <color name="dp_border">#AFC2D8</color>
+    <color name="dp_border_soft">#D4E0EC</color>
+
+    <color name="dp_primary">#203868</color>
+    <color name="dp_primary_light">#437CC0</color>
+    <color name="dp_primary_dark">#172B55</color>
+    <color name="dp_primary_soft">#E6EEF9</color>
+
+    <color name="dp_success">#23854B</color>
+    <color name="dp_success_dark">#176536</color>
+    <color name="dp_success_soft">#E7F5EC</color>
+
+    <color name="dp_warning">#B76800</color>
+    <color name="dp_warning_dark">#8B4C00</color>
+    <color name="dp_warning_soft">#FFF3E0</color>
+
+    <color name="dp_danger">#C2343B</color>
+    <color name="dp_danger_dark">#9F222A</color>
+    <color name="dp_danger_soft">#FCEBED</color>
+
+    <color name="dp_text_primary">#172033</color>
+    <color name="dp_text_secondary">#5A697C</color>
+    <color name="dp_text_muted">#8391A2</color>
+
+    <color name="dp_disabled">#9EA9B6</color>
+    <color name="dp_disabled_surface">#EEF1F5</color>
+    <color name="dp_console">#F7FAFD</color>
+    <color name="dp_console_text">#26384D</color>
+    <color name="dp_map_overlay">#66203868</color>
+</resources>

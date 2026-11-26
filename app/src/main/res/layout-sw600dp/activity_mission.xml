@@ -1,0 +1,570 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/color_background"
+    android:fitsSystemWindows="true">
+
+<com.pfa.droneplanner.MapAwareNestedScrollView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/mission_scroll"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/color_background"
+    android:fillViewport="true"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingBottom="16dp">
+
+        <TextView
+            android:id="@+id/tv_status"
+            style="@style/Text.DronePlanner.ScreenTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/dp_screen_padding"
+            android:layout_marginTop="14dp"
+            android:layout_marginEnd="@dimen/dp_screen_padding"
+            android:layout_marginBottom="10dp"
+            android:gravity="center_vertical"
+            android:minHeight="48dp"
+            android:text="En attente…" />
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/card_preflight_safety"
+            style="@style/Widget.DronePlanner.ModernCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/dp_screen_padding"
+            android:layout_marginEnd="@dimen/dp_screen_padding"
+            android:layout_marginBottom="@dimen/dp_card_gap">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="@dimen/dp_card_padding">
+
+                <TextView
+                    style="@style/Text.DronePlanner.SectionTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="État de sécurité du vol" />
+
+                <TextView
+                    style="@style/Text.DronePlanner.Helper"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="Vérification en temps réel avant le décollage" />
+
+                <TextView
+                    android:id="@+id/tv_safety_drone"
+                    style="@style/Text.DronePlanner.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_dp_telemetry_tile"
+                    android:gravity="center_vertical"
+                    android:minHeight="50dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="Drone : non connecté"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_safety_rc"
+                    style="@style/Text.DronePlanner.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="7dp"
+                    android:background="@drawable/bg_dp_telemetry_tile"
+                    android:gravity="center_vertical"
+                    android:minHeight="50dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="Télécommande : non connectée"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_safety_gps"
+                    style="@style/Text.DronePlanner.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="7dp"
+                    android:background="@drawable/bg_dp_telemetry_tile"
+                    android:gravity="center_vertical"
+                    android:minHeight="50dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="GPS : données en attente"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_safety_home"
+                    style="@style/Text.DronePlanner.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="7dp"
+                    android:background="@drawable/bg_dp_telemetry_tile"
+                    android:gravity="center_vertical"
+                    android:minHeight="50dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="Home Point : non enregistré"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_safety_battery"
+                    style="@style/Text.DronePlanner.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="7dp"
+                    android:background="@drawable/bg_dp_telemetry_tile"
+                    android:gravity="center_vertical"
+                    android:minHeight="50dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="Batterie : donnée indisponible"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/card_mission_duration"
+            style="@style/Widget.DronePlanner.ModernCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/dp_screen_padding"
+            android:layout_marginEnd="@dimen/dp_screen_padding"
+            android:layout_marginBottom="@dimen/dp_card_gap">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="@dimen/dp_card_padding">
+
+                <TextView
+                    style="@style/Text.DronePlanner.SectionTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Autonomie de la mission" />
+
+                <TextView
+                    android:id="@+id/tv_duration_value"
+                    style="@style/Text.DronePlanner.TelemetryValue"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Estimation détaillée : en attente" />
+
+                <TextView
+                    android:id="@+id/tv_duration_status"
+                    style="@style/Text.DronePlanner.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:lineSpacingExtra="2dp"
+                    android:text="La mission reste complète ; l’estimation sera affinée avec les données DJI."
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_duration_action"
+                    style="@style/Text.DronePlanner.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:lineSpacingExtra="2dp"
+                    android:text="Les recommandations de sécurité et de batterie apparaîtront ici." />
+
+                <TextView
+                    style="@style/Text.DronePlanner.Helper"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@color/color_surface_alt"
+                    android:lineSpacingExtra="2dp"
+                    android:padding="12dp"
+                    android:text="@string/mission_energy_policy_summary" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.DronePlanner.ModernCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/dp_screen_padding"
+            android:layout_marginEnd="@dimen/dp_screen_padding"
+            android:layout_marginBottom="@dimen/dp_card_gap">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="@dimen/dp_card_padding">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_mission_prev"
+                        style="@style/Widget.DronePlanner.ModernButton.Secondary"
+                        android:layout_width="52dp"
+                        android:layout_height="52dp"
+                        android:insetLeft="0dp"
+                        android:insetTop="0dp"
+                        android:insetRight="0dp"
+                        android:insetBottom="0dp"
+                        android:minWidth="0dp"
+                        android:text="‹"
+                        android:textSize="26sp" />
+
+                    <TextView
+                        android:id="@+id/tv_mission_selector"
+                        style="@style/Text.DronePlanner.SectionTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:text="Bloc DJI 1 / 1" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_mission_next"
+                        style="@style/Widget.DronePlanner.ModernButton.Secondary"
+                        android:layout_width="52dp"
+                        android:layout_height="52dp"
+                        android:insetLeft="0dp"
+                        android:insetTop="0dp"
+                        android:insetRight="0dp"
+                        android:insetBottom="0dp"
+                        android:minWidth="0dp"
+                        android:text="›"
+                        android:textSize="26sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tv_mission_state"
+                    style="@style/Text.DronePlanner.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_dp_telemetry_tile"
+                    android:gravity="center_vertical"
+                    android:minHeight="52dp"
+                    android:padding="12dp"
+                    android:text="À exécuter — aucun découpage batterie"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_global_progress"
+                    style="@style/Text.DronePlanner.Helper"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center"
+                    android:text="Mission complète : 0/0 bloc terminé" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/panel_telemetry"
+            style="@style/Widget.DronePlanner.ModernCard.Live"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/dp_screen_padding"
+            android:layout_marginEnd="@dimen/dp_screen_padding"
+            android:layout_marginBottom="@dimen/dp_card_gap">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="@dimen/dp_card_padding">
+
+                <TextView
+                    style="@style/Text.DronePlanner.SectionTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Télémétrie en direct" />
+
+                <TextView
+                    style="@style/Text.DronePlanner.Helper"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="Valeurs actualisées depuis le contrôleur de vol DJI" />
+
+                <GridLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:columnCount="3">
+
+                    <LinearLayout android:layout_width="0dp" android:layout_height="82dp" android:layout_columnWeight="1" android:layout_margin="4dp" android:background="@drawable/bg_dp_telemetry_tile" android:gravity="center_vertical" android:orientation="vertical" android:padding="10dp">
+                        <TextView style="@style/Text.DronePlanner.Helper" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="ALT" />
+                        <TextView android:id="@+id/tv_telemetry_altitude" style="@style/Text.DronePlanner.TelemetryValue" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:text="— m" />
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="0dp" android:layout_height="82dp" android:layout_columnWeight="1" android:layout_margin="4dp" android:background="@drawable/bg_dp_telemetry_tile" android:gravity="center_vertical" android:orientation="vertical" android:padding="10dp">
+                        <TextView style="@style/Text.DronePlanner.Helper" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="VIT" />
+                        <TextView android:id="@+id/tv_telemetry_speed" style="@style/Text.DronePlanner.TelemetryValue" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:text="— m/s" />
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="0dp" android:layout_height="82dp" android:layout_columnWeight="1" android:layout_margin="4dp" android:background="@drawable/bg_dp_telemetry_tile" android:gravity="center_vertical" android:orientation="vertical" android:padding="10dp">
+                        <TextView style="@style/Text.DronePlanner.Helper" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="BAT" />
+                        <TextView android:id="@+id/tv_telemetry_battery" style="@style/Text.DronePlanner.TelemetryValue" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:text="— %" />
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="0dp" android:layout_height="82dp" android:layout_columnWeight="1" android:layout_margin="4dp" android:background="@drawable/bg_dp_telemetry_tile" android:gravity="center_vertical" android:orientation="vertical" android:padding="10dp">
+                        <TextView style="@style/Text.DronePlanner.Helper" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="GPS" />
+                        <TextView android:id="@+id/tv_telemetry_gps" style="@style/Text.DronePlanner.TelemetryValue" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:text="— sats" />
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="0dp" android:layout_height="82dp" android:layout_columnWeight="1" android:layout_margin="4dp" android:background="@drawable/bg_dp_telemetry_tile" android:gravity="center_vertical" android:orientation="vertical" android:padding="10dp">
+                        <TextView style="@style/Text.DronePlanner.Helper" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="MODE" />
+                        <TextView android:id="@+id/tv_telemetry_flightmode" style="@style/Text.DronePlanner.TelemetryValue" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:text="—" />
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="0dp" android:layout_height="82dp" android:layout_columnWeight="1" android:layout_margin="4dp" android:background="@drawable/bg_dp_telemetry_tile" android:gravity="center_vertical" android:orientation="vertical" android:padding="10dp">
+                        <TextView style="@style/Text.DronePlanner.Helper" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="MOTEURS" />
+                        <TextView android:id="@+id/tv_telemetry_motors" style="@style/Text.DronePlanner.TelemetryValue" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:text="—" />
+                    </LinearLayout>
+                </GridLayout>
+
+                <TextView
+                    android:id="@+id/tv_telemetry_alert"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_dp_status_danger"
+                    android:padding="12dp"
+                    android:textColor="@color/color_danger"
+                    android:textSize="@dimen/text_normal"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- FPV : ne jamais inclure ici. MissionActivity l'insère une seule fois après panel_telemetry. -->
+
+        <com.google.android.material.tabs.TabLayout
+            android:id="@+id/tab_layout"
+            android:layout_width="match_parent"
+            android:layout_height="58dp"
+            android:layout_marginStart="@dimen/dp_screen_padding"
+            android:layout_marginEnd="@dimen/dp_screen_padding"
+            android:layout_marginBottom="8dp"
+            android:background="@color/color_surface"
+            app:tabGravity="fill"
+            app:tabIconTint="@null"
+            app:tabIndicatorColor="@color/color_primary"
+            app:tabIndicatorFullWidth="false"
+            app:tabMode="fixed"
+            app:tabSelectedTextColor="@color/color_primary_dark"
+            app:tabTextColor="@color/color_text_secondary">
+
+            <com.google.android.material.tabs.TabItem android:layout_width="wrap_content" android:layout_height="wrap_content" android:icon="@drawable/ic_list" android:text="Logs" />
+            <com.google.android.material.tabs.TabItem android:layout_width="wrap_content" android:layout_height="wrap_content" android:icon="@drawable/ic_map" android:text="Carte" />
+        </com.google.android.material.tabs.TabLayout>
+
+        <ScrollView
+            android:id="@+id/scroll_logs"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/logs_height"
+            android:layout_marginStart="@dimen/dp_screen_padding"
+            android:layout_marginEnd="@dimen/dp_screen_padding"
+            android:background="@drawable/bg_dp_console"
+            android:fillViewport="true"
+            android:nestedScrollingEnabled="true"
+            android:padding="14dp">
+
+            <TextView
+                android:id="@+id/tv_logs"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:lineSpacingExtra="2dp"
+                android:textColor="@color/dp_console_text"
+                android:textSize="12sp" />
+        </ScrollView>
+
+        <RelativeLayout
+            android:id="@+id/map_container"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/mission_map_height"
+            android:layout_marginStart="@dimen/dp_screen_padding"
+            android:layout_marginEnd="@dimen/dp_screen_padding"
+            android:layout_marginBottom="10dp"
+            android:visibility="gone">
+
+            <fragment
+                android:id="@+id/map_mission"
+                android:name="com.google.android.gms.maps.SupportMapFragment"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <TextView
+                android:id="@+id/tv_map_no_position"
+                style="@style/Text.DronePlanner.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_centerInParent="true"
+                android:background="#EEFFFFFF"
+                android:gravity="center"
+                android:padding="14dp"
+                android:text="Position GPS du drone pas encore disponible"
+                android:textColor="@color/color_text_primary"
+                android:visibility="gone" />
+        </RelativeLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_export"
+            style="@style/Widget.DronePlanner.ModernButton.Secondary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/dp_screen_padding"
+            android:layout_marginTop="12dp"
+            android:layout_marginEnd="@dimen/dp_screen_padding"
+            android:text="Exporter logs + GeoJSON"
+            app:icon="@drawable/ic_file_download"
+            app:iconGravity="textStart"
+            app:iconTint="@null" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_view_photos"
+            style="@style/Widget.DronePlanner.ModernButton.Secondary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/dp_screen_padding"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="@dimen/dp_screen_padding"
+            android:enabled="false"
+            android:text="@string/mission_view_photos"
+            app:icon="@drawable/ic_photo_library"
+            app:iconGravity="textStart"
+            app:iconTint="@null" />
+
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.DronePlanner.ModernCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/dp_screen_padding"
+            android:layout_marginTop="@dimen/dp_card_gap"
+            android:layout_marginEnd="@dimen/dp_screen_padding"
+            android:layout_marginBottom="12dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="@dimen/dp_card_padding">
+
+                <TextView
+                    style="@style/Text.DronePlanner.SectionTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Commandes de mission" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_upload_start"
+                        style="@style/Widget.DronePlanner.ModernButton.Success"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1"
+                        android:text="Upload + Démarrer"
+                        app:icon="@drawable/ic_play_mission"
+                        app:iconGravity="textStart"
+                        app:iconTint="@null" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_stop"
+                        style="@style/Widget.DronePlanner.ModernButton.Danger"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:layout_weight="1"
+                        android:enabled="false"
+                        android:text="Stop"
+                        app:icon="@drawable/ic_stop"
+                        app:iconGravity="textStart"
+                        app:iconTint="@null" />
+                </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_simulate"
+                    style="@style/Widget.DronePlanner.ModernButton.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Simuler cette mission (sans drone)"
+                    app:icon="@drawable/ic_bolt"
+                    app:iconGravity="textStart"
+                    app:iconTint="@null" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_rth"
+                    style="@style/Widget.DronePlanner.ModernButton.Danger"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="RTH — Retour immédiat au Home Point"
+                    app:icon="@drawable/ic_rth"
+                    app:iconGravity="textStart"
+                    app:iconTint="@null" />
+
+                <TextView
+                    style="@style/Text.DronePlanner.Helper"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:lineSpacingExtra="2dp"
+                    android:text="Le RTH reste une fonction de sécurité. Gardez la télécommande DJI en main et restez prêt à reprendre le contrôle manuel." />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+    </LinearLayout>
+</com.pfa.droneplanner.MapAwareNestedScrollView>
+
+    <!-- Fenêtre FPV flottante : le Java y insère view_mission_fpv. -->
+    <FrameLayout
+        android:id="@+id/fpv_overlay_host"
+        android:layout_width="320dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="14dp"
+        android:layout_marginEnd="14dp" />
+
+    <!-- Bouton caméra toujours visible et déplaçable. -->
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/btn_fpv_floating"
+        android:layout_width="58dp"
+        android:layout_height="58dp"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="18dp"
+        android:layout_marginBottom="18dp"
+        android:contentDescription="Ouvrir la caméra FPV"
+        app:backgroundTint="@color/color_surface"
+        app:borderWidth="1dp"
+        app:elevation="8dp"
+        app:fabCustomSize="58dp"
+        app:maxImageSize="29dp"
+        app:srcCompat="@drawable/ic_fpv_video"
+        app:tint="@null" />
+
+</FrameLayout>

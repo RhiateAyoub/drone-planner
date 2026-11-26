@@ -1,6 +1,7 @@
 package com.pfa.droneplanner.utils;
 
 import android.content.Context;
+import android.util.AtomicFile;
 
 import com.google.android.gms.maps.model.LatLng;
 
@@ -9,197 +10,286 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.FileReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 
 /**
- * Persiste l'état complet d'une "session de mission" sur le disque du téléphone,
- * pour pouvoir reprendre une mission globale (groupe de missions segmentées)
- * après fermeture de l'app, crash, ou changement de batterie/jour.
+ * Persistance d'une session DronePlanner.
  *
- * Une session contient tout ce qu'il faut pour retracer la zone et reprendre
- * exactement où on en était :
- *  - le polygone dessiné à la main (sommets LatLng)
- *  - les paramètres de vol (mode TEST/PRODUCTION, altitude, vitesse)
- *  - le nombre de waypoints attendu (vérification de cohérence au rechargement)
- *  - l'état de chaque mission segmentée (PENDING / DONE)
+ * Version 3 : la progression est associée aux blocs TECHNIQUES DJI stables
+ * (99 WP max) et non plus à un ancien découpage énergétique.
  *
- * Les waypoints eux-mêmes ne sont PAS sérialisés : ils sont régénérés à partir
- * du polygone + altitude + overlap/sidelap via GridMissionGenerator, qui est
- * déterministe. C'est plus robuste (indépendant de la version du SDK DJI) et
- * plus léger que de sérialiser des centaines/milliers de Waypoint individuels.
- *
- * Stockage : un fichier JSON par session, dans le dossier privé de l'app
- * (/data/data/<pkg>/files/sessions/), survit aux redémarrages et n'est pas
- * visible par les autres apps.
+ * Les anciens fichiers restent lisibles pour la géométrie/paramètres, mais
+ * MissionActivity ne restaure pas leur progression de vol afin d'éviter de
+ * faire correspondre un ancien checkpoint à de mauvaises bornes waypoint.
  */
-public class MissionSessionStore {
+public final class MissionSessionStore {
 
     private static final String SESSIONS_DIR = "sessions";
     private static final String FILE_EXTENSION = ".json";
+    private static final int CURRENT_SCHEMA_VERSION = 4;
 
     public static final int STATE_PENDING = 0;
     public static final int STATE_DONE = 1;
+    public static final int STATE_SUSPENDED = 2;
 
-    /** Représente une session de mission complète, prête à être sauvegardée ou rechargée. */
-    public static class Session {
+    public static final class Session {
+        public int schemaVersion = CURRENT_SCHEMA_VERSION;
+
         public String name;
         public long savedAtMillis;
         public List<LatLng> polygon = new ArrayList<>();
-        public String flightMode; // FlightSafetyConfig.FlightMode.name()
+        public String flightMode;
         public float altitudeM;
         public float speedMs;
+        public String photoFolderName = "";
         public int expectedWaypointCount;
-        public int[] missionStates = new int[0]; // un par mission segmentée (99 WP max chacune)
+        public int[] missionStates = new int[0];
+
+        // Recovery / reprise
+        public boolean recoveryPending = false;
+        public int interruptedMissionIndex = -1;
+        public int interruptedSegmentStartGlobalIndex = -1;
+        public int interruptedSegmentEndGlobalIndex = -1;
+        public int lastReachedGlobalWaypointIndex = -1;
+        public int resumeFromGlobalWaypointIndex = -1;
+        public String interruptionReason = MissionRecoveryManager.InterruptionReason.NONE.name();
+        public long interruptionTimestamp = 0L;
 
         public int countDone() {
-            int c = 0;
-            for (int s : missionStates) if (s == STATE_DONE) c++;
-            return c;
+            int count = 0;
+            for (int state : missionStates) {
+                if (state == STATE_DONE) count++;
+            }
+            return count;
         }
 
         public boolean isFullyDone() {
             return missionStates.length > 0 && countDone() == missionStates.length;
         }
+
+        public void clearRecovery() {
+            recoveryPending = false;
+            interruptedMissionIndex = -1;
+            interruptedSegmentStartGlobalIndex = -1;
+            interruptedSegmentEndGlobalIndex = -1;
+            lastReachedGlobalWaypointIndex = -1;
+            resumeFromGlobalWaypointIndex = -1;
+            interruptionReason = MissionRecoveryManager.InterruptionReason.NONE.name();
+            interruptionTimestamp = 0L;
+        }
     }
 
-    private MissionSessionStore() {}
+    private MissionSessionStore() {
+    }
 
     private static File sessionsDir(Context context) {
         File dir = new File(context.getFilesDir(), SESSIONS_DIR);
         if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
             dir.mkdirs();
         }
         return dir;
     }
 
-    /** Nettoie un nom de session pour en faire un nom de fichier valide. */
     private static String sanitizeFileName(String name) {
-        String cleaned = name.trim().replaceAll("[^a-zA-Z0-9_\\-\\u00C0-\\u017F ]", "_");
+        String safe = name == null ? "session" : name.trim();
+        String cleaned = safe.replaceAll("[^a-zA-Z0-9_\\-\\u00C0-\\u017F ]", "_");
         return cleaned.isEmpty() ? "session" : cleaned;
     }
 
     private static File fileFor(Context context, String name) {
-        return new File(sessionsDir(context), sanitizeFileName(name) + FILE_EXTENSION);
+        return new File(
+                sessionsDir(context),
+                sanitizeFileName(name) + FILE_EXTENSION
+        );
     }
 
-    // ─── Sauvegarde ──────────────────────────────────────────────────────
-
     /**
-     * Sauvegarde (ou écrase) une session sous le nom donné.
-     * @return true si la sauvegarde a réussi
+     * Écriture sérialisée + atomique : évite qu'un ancien checkpoint écrase
+     * un checkpoint plus récent si plusieurs sauvegardes sont demandées.
      */
-    public static boolean save(Context context, Session session) {
+    public static synchronized boolean save(Context context, Session session) {
+        if (context == null || session == null || session.name == null) {
+            return false;
+        }
+
+        AtomicFile atomicFile = new AtomicFile(fileFor(context, session.name));
+        FileOutputStream output = null;
+
         try {
             JSONObject root = new JSONObject();
+            root.put("schemaVersion", CURRENT_SCHEMA_VERSION);
             root.put("name", session.name);
             root.put("savedAtMillis", session.savedAtMillis);
             root.put("flightMode", session.flightMode);
             root.put("altitudeM", session.altitudeM);
             root.put("speedMs", session.speedMs);
+            root.put("photoFolderName", session.photoFolderName == null ? "" : session.photoFolderName);
             root.put("expectedWaypointCount", session.expectedWaypointCount);
 
-            JSONArray polyArr = new JSONArray();
-            for (LatLng p : session.polygon) {
-                JSONObject pt = new JSONObject();
-                pt.put("lat", p.latitude);
-                pt.put("lng", p.longitude);
-                polyArr.put(pt);
+            JSONArray polygonArray = new JSONArray();
+            for (LatLng point : session.polygon) {
+                JSONObject item = new JSONObject();
+                item.put("lat", point.latitude);
+                item.put("lng", point.longitude);
+                polygonArray.put(item);
             }
-            root.put("polygon", polyArr);
+            root.put("polygon", polygonArray);
 
-            JSONArray statesArr = new JSONArray();
-            for (int s : session.missionStates) {
-                statesArr.put(s);
+            JSONArray statesArray = new JSONArray();
+            for (int state : session.missionStates) {
+                statesArray.put(state);
             }
-            root.put("missionStates", statesArr);
+            root.put("missionStates", statesArray);
 
-            File target = fileFor(context, session.name);
-            try (FileOutputStream fos = new FileOutputStream(target)) {
-                fos.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
-            }
+            root.put("recoveryPending", session.recoveryPending);
+            root.put("interruptedMissionIndex", session.interruptedMissionIndex);
+            root.put("interruptedSegmentStartGlobalIndex", session.interruptedSegmentStartGlobalIndex);
+            root.put("interruptedSegmentEndGlobalIndex", session.interruptedSegmentEndGlobalIndex);
+            root.put("lastReachedGlobalWaypointIndex", session.lastReachedGlobalWaypointIndex);
+            root.put("resumeFromGlobalWaypointIndex", session.resumeFromGlobalWaypointIndex);
+            root.put("interruptionReason", session.interruptionReason);
+            root.put("interruptionTimestamp", session.interruptionTimestamp);
+
+            byte[] bytes = root.toString(2).getBytes(StandardCharsets.UTF_8);
+            output = atomicFile.startWrite();
+            output.write(bytes);
+            output.flush();
+            atomicFile.finishWrite(output);
             return true;
+
         } catch (JSONException | IOException e) {
+            if (output != null) {
+                atomicFile.failWrite(output);
+            }
             return false;
         }
     }
 
-    // ─── Chargement ──────────────────────────────────────────────────────
-
-    /** Charge une session par son nom. Retourne null si absente ou corrompue. */
+    /** Charge une session. Retourne null si absente ou corrompue. */
     public static Session load(Context context, String name) {
-        File f = fileFor(context, name);
-        if (!f.exists()) return null;
+        File file = fileFor(context, name);
+        if (!file.exists()) return null;
 
-        try {
-            StringBuilder sb = new StringBuilder();
-            try (FileReader reader = new FileReader(f)) {
-                char[] buffer = new char[4096];
-                int read;
-                while ((read = reader.read(buffer)) != -1) {
-                    sb.append(buffer, 0, read);
-                }
-            }
-            JSONObject root = new JSONObject(sb.toString());
+        AtomicFile atomicFile = new AtomicFile(file);
 
-            Session s = new Session();
-            s.name = root.optString("name", name);
-            s.savedAtMillis = root.optLong("savedAtMillis", 0L);
-            s.flightMode = root.optString("flightMode", "TEST");
-            s.altitudeM = (float) root.optDouble("altitudeM", FlightSafetyConfig.TEST_DEFAULT_ALTITUDE_M);
-            s.speedMs = (float) root.optDouble("speedMs", FlightSafetyConfig.TEST_DEFAULT_SPEED_MS);
-            s.expectedWaypointCount = root.optInt("expectedWaypointCount", 0);
+        try (FileInputStream input = atomicFile.openRead();
+             InputStreamReader reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
 
-            JSONArray polyArr = root.optJSONArray("polygon");
-            if (polyArr != null) {
-                for (int i = 0; i < polyArr.length(); i++) {
-                    JSONObject pt = polyArr.getJSONObject(i);
-                    s.polygon.add(new LatLng(pt.getDouble("lat"), pt.getDouble("lng")));
-                }
+            StringBuilder builder = new StringBuilder();
+            char[] buffer = new char[4096];
+            int read;
+            while ((read = reader.read(buffer)) != -1) {
+                builder.append(buffer, 0, read);
             }
 
-            JSONArray statesArr = root.optJSONArray("missionStates");
-            if (statesArr != null) {
-                s.missionStates = new int[statesArr.length()];
-                for (int i = 0; i < statesArr.length(); i++) {
-                    s.missionStates[i] = statesArr.getInt(i);
+            JSONObject root = new JSONObject(builder.toString());
+            Session session = new Session();
+
+            session.schemaVersion = root.optInt("schemaVersion", 1);
+            session.name = root.optString("name", name);
+            session.savedAtMillis = root.optLong("savedAtMillis", 0L);
+            session.flightMode = root.optString("flightMode", "TEST");
+            session.altitudeM = (float) root.optDouble(
+                    "altitudeM",
+                    FlightSafetyConfig.TEST_DEFAULT_ALTITUDE_M
+            );
+            session.speedMs = (float) root.optDouble(
+                    "speedMs",
+                    FlightSafetyConfig.TEST_DEFAULT_SPEED_MS
+            );
+            session.photoFolderName = root.optString("photoFolderName", "");
+            session.expectedWaypointCount = root.optInt("expectedWaypointCount", 0);
+
+            JSONArray polygonArray = root.optJSONArray("polygon");
+            if (polygonArray != null) {
+                for (int i = 0; i < polygonArray.length(); i++) {
+                    JSONObject point = polygonArray.getJSONObject(i);
+                    session.polygon.add(new LatLng(
+                            point.getDouble("lat"),
+                            point.getDouble("lng")
+                    ));
                 }
             }
 
-            return s;
+            JSONArray statesArray = root.optJSONArray("missionStates");
+            if (statesArray != null) {
+                session.missionStates = new int[statesArray.length()];
+                for (int i = 0; i < statesArray.length(); i++) {
+                    int state = statesArray.optInt(i, STATE_PENDING);
+                    if (state != STATE_PENDING
+                            && state != STATE_DONE
+                            && state != STATE_SUSPENDED) {
+                        state = STATE_PENDING;
+                    }
+                    session.missionStates[i] = state;
+                }
+            }
+
+            // Champs v2 : valeurs sûres si le fichier vient d'une ancienne version.
+            session.recoveryPending = root.optBoolean("recoveryPending", false);
+            session.interruptedMissionIndex = root.optInt("interruptedMissionIndex", -1);
+            session.interruptedSegmentStartGlobalIndex = root.optInt(
+                    "interruptedSegmentStartGlobalIndex", -1
+            );
+            session.interruptedSegmentEndGlobalIndex = root.optInt(
+                    "interruptedSegmentEndGlobalIndex", -1
+            );
+            session.lastReachedGlobalWaypointIndex = root.optInt(
+                    "lastReachedGlobalWaypointIndex", -1
+            );
+            session.resumeFromGlobalWaypointIndex = root.optInt(
+                    "resumeFromGlobalWaypointIndex", -1
+            );
+            session.interruptionReason = root.optString(
+                    "interruptionReason",
+                    MissionRecoveryManager.InterruptionReason.NONE.name()
+            );
+            session.interruptionTimestamp = root.optLong("interruptionTimestamp", 0L);
+
+            if (!session.recoveryPending) {
+                session.interruptedMissionIndex = -1;
+                session.interruptedSegmentStartGlobalIndex = -1;
+                session.interruptedSegmentEndGlobalIndex = -1;
+                session.resumeFromGlobalWaypointIndex = -1;
+                session.interruptionReason = MissionRecoveryManager.InterruptionReason.NONE.name();
+                session.interruptionTimestamp = 0L;
+            }
+
+            return session;
+
         } catch (JSONException | IOException e) {
-            return null; // fichier corrompu : on traite comme absent plutôt que de planter
+            return null;
         }
     }
 
-    // ─── Liste / suppression ─────────────────────────────────────────────
-
-    /** Liste les noms de sessions sauvegardées, triées de la plus récente à la plus ancienne. */
+    /** Noms de sessions, de la plus récente à la plus ancienne. */
     public static List<String> listSessionNames(Context context) {
         File dir = sessionsDir(context);
-        File[] files = dir.listFiles((d, fname) -> fname.endsWith(FILE_EXTENSION));
+        File[] files = dir.listFiles((d, name) -> name.endsWith(FILE_EXTENSION));
         if (files == null) return new ArrayList<>();
 
         Arrays.sort(files, Comparator.comparingLong(File::lastModified).reversed());
 
         List<String> names = new ArrayList<>();
-        for (File f : files) {
-            String fname = f.getName();
-            names.add(fname.substring(0, fname.length() - FILE_EXTENSION.length()));
+        for (File file : files) {
+            String fileName = file.getName();
+            names.add(fileName.substring(0, fileName.length() - FILE_EXTENSION.length()));
         }
         return names;
     }
 
     public static boolean delete(Context context, String name) {
-        File f = fileFor(context, name);
-        return !f.exists() || f.delete();
+        File file = fileFor(context, name);
+        return !file.exists() || file.delete();
     }
 
     public static boolean exists(Context context, String name) {

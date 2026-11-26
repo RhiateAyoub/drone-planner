@@ -2,7 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Permissions -->
+    <!-- ========================================================= -->
+    <!-- PERMISSIONS                                               -->
+    <!-- ========================================================= -->
+
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -17,14 +20,33 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
+
+    <!-- ========================================================= -->
+    <!-- HARDWARE                                                  -->
+    <!-- ========================================================= -->
+
     <uses-feature android:name="android.hardware.camera" />
-    <uses-feature android:name="android.hardware.camera.autofocus" />
-    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
-    <uses-feature android:name="android.hardware.usb.accessory" android:required="true" />
+
+    <uses-feature
+        android:name="android.hardware.camera.autofocus" />
+
+    <uses-feature
+        android:name="android.hardware.usb.host"
+        android:required="false" />
+
+    <uses-feature
+        android:name="android.hardware.usb.accessory"
+        android:required="true" />
+
+
+    <!-- ========================================================= -->
+    <!-- APPLICATION                                               -->
+    <!-- ========================================================= -->
 
     <application
         android:name=".DJIApplication"
         android:allowBackup="true"
+        android:usesCleartextTraffic="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
@@ -33,46 +55,99 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.DronePlanner">
 
-        <!-- DJI : service global obligatoire -->
-        <service android:name="dji.sdk.sdkmanager.DJIGlobalService" tools:ignore="Instantiatable"/>
 
-        <!-- DJI : activité USB AOA -->
-        <uses-library android:name="com.android.future.usb.accessory" />
+        <!-- ===================================================== -->
+        <!-- DJI : SERVICE GLOBAL OBLIGATOIRE                      -->
+        <!-- ===================================================== -->
+
+        <service
+            android:name="dji.sdk.sdkmanager.DJIGlobalService"
+            tools:ignore="Instantiatable" />
+
+
+        <!-- ===================================================== -->
+        <!-- DJI : SUPPORT USB AOA                                 -->
+        <!-- ===================================================== -->
+
+        <uses-library
+            android:name="com.android.future.usb.accessory" />
+
+
         <activity
             android:name="dji.sdk.sdkmanager.DJIAoaControllerActivity"
             android:exported="true"
             android:theme="@android:style/Theme.Translucent">
+
             <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" />
             </intent-filter>
+
             <meta-data
                 android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"
                 android:resource="@xml/accessory_filter" />
+
         </activity>
 
 
+
+
+        <!-- ===================================================== -->
+        <!-- SPLASH SCREEN                                         -->
+        <!-- Premier écran lancé par Android                       -->
+        <!-- ===================================================== -->
+
         <activity
-            android:name=".MainActivity"
+            android:name=".SplashActivity"
             android:exported="true"
-            android:label="@string/app_name"
             android:theme="@style/Theme.DronePlanner">
+
             <intent-filter>
+
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
+
             </intent-filter>
+
         </activity>
+
+
+        <!-- ===================================================== -->
+        <!-- ÉCRAN PRINCIPAL                                       -->
+        <!-- SplashActivity lance MainActivity                     -->
+        <!-- ===================================================== -->
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.DronePlanner" />
+
+
+        <!-- ===================================================== -->
+        <!-- ÉCRAN MISSION                                         -->
+        <!-- ===================================================== -->
 
         <activity
             android:name=".MissionActivity"
-            android:exported="false"/>
+            android:exported="false" />
+
+        <activity
+            android:name=".DroneMediaLibraryActivity"
+            android:exported="false"
+            android:label="@string/media_library_title" />
+        <!-- ===================================================== -->
+        <!-- API KEYS   android:name="dji.sdk.sdkmanager.DJIAoaControllerActivity"                                             -->
+        <!-- ===================================================== -->
 
         <meta-data
             android:name="com.dji.sdk.API_KEY"
-            android:value="${DJI_API_KEY}"/>
+            android:value="${DJI_API_KEY}" />
+
         <meta-data
             android:name="com.google.android.maps.v2.API_KEY"
-            android:value="${GOOGLE_MAPS_KEY}"/>
+            android:value="${GOOGLE_MAPS_KEY}" />
+
     </application>
 
 </manifest>

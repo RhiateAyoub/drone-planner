@@ -1,22 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Thème nuit : même structure que le thème clair, fond sombre cohérent.
-         Le panel télémétrie reste identique (déjà sombre par design, lisible
-         de jour comme de nuit). -->
-    <style name="Theme.DronePlanner" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.DronePlanner" parent="Theme.Material3.Light.NoActionBar">
         <item name="colorPrimary">@color/color_primary</item>
         <item name="colorPrimaryDark">@color/color_primary_dark</item>
         <item name="colorSecondary">@color/color_secondary</item>
         <item name="colorTertiary">@color/color_tertiary</item>
         <item name="colorError">@color/color_danger</item>
-        <item name="colorSurface">#1A1A1A</item>
-        <item name="android:colorBackground">#121212</item>
+        <item name="colorSurface">@color/color_surface</item>
+        <item name="android:colorBackground">@color/color_background</item>
+        <item name="colorOnSurface">@color/color_text_primary</item>
         <item name="colorOnPrimary">@color/white</item>
         <item name="colorOnSecondary">@color/white</item>
         <item name="colorOnError">@color/white</item>
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
-        <item name="android:statusBarColor">@color/color_telemetry_bg</item>
-        <item name="android:navigationBarColor">@color/color_telemetry_bg</item>
+        <item name="android:statusBarColor">@color/dp_primary_dark</item>
+        <item name="android:navigationBarColor">@color/dp_primary_dark</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">@color/color_background</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.DronePlanner.AlertDialog</item>
     </style>
+
+    <style name="Widget.DronePlanner.Button.Danger" parent="Widget.DronePlanner.ModernButton.Danger" />
+    <style name="Widget.DronePlanner.Button.Success" parent="Widget.DronePlanner.ModernButton.Success" />
+    <style name="Widget.DronePlanner.TelemetryCard" parent="Widget.DronePlanner.ModernCard.Live" />
+    <style name="Widget.DronePlanner.Card" parent="Widget.DronePlanner.ModernCard" />
 </resources>

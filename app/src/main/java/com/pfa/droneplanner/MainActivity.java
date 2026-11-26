@@ -1,13 +1,20 @@
 package com.pfa.droneplanner;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.location.Location;
+import android.location.LocationListener;
 import android.location.LocationManager;
+import android.net.Uri;
+import android.os.AsyncTask;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Looper;
+import android.provider.Settings;
 import android.text.InputType;
 import android.util.Log;
 import android.view.View;
@@ -15,10 +22,13 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.RadioGroup;
 import android.widget.TextView;
-import android.widget.Toast;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
 
-import com.google.android.material.slider.Slider;
+import com.pfa.droneplanner.utils.KmzParser;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -29,39 +39,35 @@ import com.google.android.gms.maps.OnMapReadyCallback;
 import com.google.android.gms.maps.SupportMapFragment;
 import com.google.android.gms.maps.model.BitmapDescriptorFactory;
 import com.google.android.gms.maps.model.LatLng;
+import com.google.android.gms.maps.model.LatLngBounds;
 import com.google.android.gms.maps.model.Marker;
 import com.google.android.gms.maps.model.MarkerOptions;
 import com.google.android.gms.maps.model.Polygon;
 import com.google.android.gms.maps.model.PolygonOptions;
 import com.google.android.gms.maps.model.Polyline;
 import com.google.android.gms.maps.model.PolylineOptions;
+import com.google.android.material.slider.Slider;
 import com.pfa.droneplanner.utils.FlightSafetyConfig;
 import com.pfa.droneplanner.utils.FlightTimeEstimator;
+import com.pfa.droneplanner.utils.GeoJsonParser;
 import com.pfa.droneplanner.utils.GridMissionGenerator;
 import com.pfa.droneplanner.utils.MissionSessionStore;
 
+import org.json.JSONException;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-
-import dji.common.mission.waypoint.Waypoint;
-import dji.sdk.sdkmanager.DJISDKManager;
-
-import android.Manifest;
-import android.content.pm.PackageManager;
-import android.os.AsyncTask;
-import android.os.Build;
-import android.widget.Toast;
-
-import androidx.core.app.ActivityCompat;
-import androidx.core.content.ContextCompat;
-
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import dji.common.error.DJIError;
 import dji.common.error.DJISDKError;
+import dji.common.mission.waypoint.Waypoint;
 import dji.sdk.base.BaseComponent;
 import dji.sdk.base.BaseProduct;
 import dji.sdk.sdkmanager.DJISDKInitEvent;
@@ -90,30 +96,34 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     private final AtomicBoolean isRegistrationInProgress = new AtomicBoolean(false);
     private static final int REQUEST_PERMISSION_CODE = 12345;
 
-    private static final int REQUEST_LOCATION_PERMISSION = 101;
-
     private GoogleMap mMap;
+
+    // Empêche deux demandes de permissions simultanées :
+    // la demande DJI historique et la demande moderne dédiée à la localisation.
+    private boolean djiPermissionRequestInProgress = false;
 
     // ─── Zone (polygone dessiné à la main) ─────────────────────────────
     private final List<LatLng> drawnPolygon = new ArrayList<>();
     private final List<Marker> polygonMarkers = new ArrayList<>();
-    private final List<Marker> waypointMarkers = new ArrayList<>(); // markers de la grille générée (WP 0, 1, 2...)
-    private Polygon polygonOverlay;     // remplissage rouge une fois validé / fermé
+    private final List<Marker> waypointMarkers = new ArrayList<>(); // markers de la grille g�n�r�e (WP 0, 1, 2...)
+    private Polygon polygonOverlay;     // remplissage rouge une fois valid� / ferm�
     private Polyline polylineOverlay;   // trait reliant les sommets pendant le dessin
     private boolean drawingMode = false;
     private boolean zoneValidated = false;
 
     private List<Waypoint> generatedWaypoints = new ArrayList<>();
 
-    // Nom de la session courante : null si jamais sauvegardée/chargée dans cette ouverture d'app.
+    // Nom de la session courante : null si jamais sauvegard�e/charg�e dans cette ouverture d'app.
     private String currentSessionName = null;
-    // États de mission (PENDING/DONE) éventuellement chargés depuis une session existante,
-    // transmis à MissionActivity pour reprendre exactement où on en était.
+    // �tats de mission (PENDING/DONE) �ventuellement charg�s depuis une session existante,
+    // transmis � MissionActivity pour reprendre exactement o� on en �tait.
     private int[] loadedMissionStates = null;
 
     private Button btnGenerateGrid;
     private Button btnStartMission;
     private Button btnDefineZone;
+
+    private Button btnImportGeoJson;
     private Button btnUndoPoint;
     private Button btnResetZone;
     private Button btnValidateZone;
@@ -127,25 +137,72 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     private TextView tvDrawingHint;
     private TextView tvSessionStatus;
 
+    // �tat de connexion DJI affich� en permanence sur la fen�tre de planification.
+    private TextView tvDroneConnectionStatus;
+    private TextView tvDroneConnectionDetail;
+
     private RadioGroup radioFlightMode;
     private Slider seekAltitude;
     private Slider seekSpeed;
     private TextView tvAltitudeValue;
     private TextView tvSpeedValue;
+    private Button btnAltitudeMinus;
+    private Button btnAltitudePlus;
+    private Button btnSpeedMinus;
+    private Button btnSpeedPlus;
+    private EditText etPhotoFolderName;
 
     private FlightSafetyConfig.FlightMode currentMode = FlightSafetyConfig.FlightMode.TEST;
     private float selectedAltitudeM = FlightSafetyConfig.TEST_DEFAULT_ALTITUDE_M;
     private float selectedSpeedMs = FlightSafetyConfig.TEST_DEFAULT_SPEED_MS;
 
-    // Surface max raisonnable au-delà de laquelle on avertit en mode TEST
+    // Surface max raisonnable au-del� de laquelle on avertit en mode TEST
     private static final double SQM_PER_HECTARE = 10000.0;
+    private final ActivityResultLauncher<String[]> geoJsonFilePicker =
+            registerForActivityResult(
+                    new ActivityResultContracts.OpenDocument(),
+                    uri -> {
+                        if (uri != null) {
+                            importZoneFromUri(uri);
+                        }
+                    }
+            );
 
+    private boolean waitingForLocationSettings = false;
+    private boolean locationSettingsDialogVisible = false;
+
+    private final ActivityResultLauncher<String[]> locationPermissionLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.RequestMultiplePermissions(),
+                    result -> {
+
+                        boolean fineGranted =
+                                Boolean.TRUE.equals(
+                                        result.get(Manifest.permission.ACCESS_FINE_LOCATION)
+                                );
+
+                        boolean coarseGranted =
+                                Boolean.TRUE.equals(
+                                        result.get(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                );
+
+                        if (fineGranted || coarseGranted) {
+
+                            // ????? ????: ???? ?????? ??????? ??????? ?????.
+                            activateLocationAfterPermission();
+
+                        } else {
+
+                            showPersistentMessage("Autorisation de localisation refusée");
+                        }
+                    }
+            );
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        // Enregistrement SDK DJI : passe par la vérification des permissions runtime
+        // Enregistrement SDK DJI : passe par la v�rification des permissions runtime
         // d'abord, requis par le tutoriel officiel DJI pour Android 6.0+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             checkAndRequestPermissions();
@@ -153,26 +210,38 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             startSDKRegistration();
         }
 
-        btnGenerateGrid  = findViewById(R.id.btn_generate_grid);
-        btnStartMission  = findViewById(R.id.btn_start_mission);
-        btnDefineZone    = findViewById(R.id.btn_define_zone);
-        btnUndoPoint     = findViewById(R.id.btn_undo_point);
-        btnResetZone     = findViewById(R.id.btn_reset_zone);
-        btnValidateZone  = findViewById(R.id.btn_validate_zone);
-        btnRecenterGps   = findViewById(R.id.btn_recenter_gps);
-        btnSaveSession   = findViewById(R.id.btn_save_session);
-        btnLoadSession   = findViewById(R.id.btn_load_session);
-        tvWaypointCount  = findViewById(R.id.tv_waypoint_count);
+        btnGenerateGrid = findViewById(R.id.btn_generate_grid);
+        btnStartMission = findViewById(R.id.btn_start_mission);
+        btnDefineZone = findViewById(R.id.btn_define_zone);
+        btnImportGeoJson = findViewById(R.id.btn_import_geojson);
+        btnUndoPoint = findViewById(R.id.btn_undo_point);
+        btnResetZone = findViewById(R.id.btn_reset_zone);
+        btnValidateZone = findViewById(R.id.btn_validate_zone);
+        btnRecenterGps = findViewById(R.id.btn_recenter_gps);
+        btnSaveSession = findViewById(R.id.btn_save_session);
+        btnLoadSession = findViewById(R.id.btn_load_session);
+        tvWaypointCount = findViewById(R.id.tv_waypoint_count);
         tvFlightTimeEstimate = findViewById(R.id.tv_flight_time_estimate);
-        tvModeWarning    = findViewById(R.id.tv_mode_warning);
-        tvZoneStatus     = findViewById(R.id.tv_zone_status);
-        tvDrawingHint    = findViewById(R.id.tv_drawing_hint);
-        tvSessionStatus  = findViewById(R.id.tv_session_status);
-        radioFlightMode  = findViewById(R.id.radio_flight_mode);
-        seekAltitude     = findViewById(R.id.seek_altitude);
-        seekSpeed        = findViewById(R.id.seek_speed);
-        tvAltitudeValue  = findViewById(R.id.tv_altitude_value);
-        tvSpeedValue     = findViewById(R.id.tv_speed_value);
+        tvModeWarning = findViewById(R.id.tv_mode_warning);
+        tvZoneStatus = findViewById(R.id.tv_zone_status);
+        tvDrawingHint = findViewById(R.id.tv_drawing_hint);
+        tvSessionStatus = findViewById(R.id.tv_session_status);
+        tvDroneConnectionStatus = findViewById(R.id.tv_drone_connection_status);
+        tvDroneConnectionDetail = findViewById(R.id.tv_drone_connection_detail);
+        radioFlightMode = findViewById(R.id.radio_flight_mode);
+        seekAltitude = findViewById(R.id.seek_altitude);
+        seekSpeed = findViewById(R.id.seek_speed);
+        tvAltitudeValue = findViewById(R.id.tv_altitude_value);
+        tvSpeedValue = findViewById(R.id.tv_speed_value);
+        btnAltitudeMinus = findViewById(R.id.btn_altitude_minus);
+        btnAltitudePlus = findViewById(R.id.btn_altitude_plus);
+        btnSpeedMinus = findViewById(R.id.btn_speed_minus);
+        btnSpeedPlus = findViewById(R.id.btn_speed_plus);
+        etPhotoFolderName = findViewById(R.id.et_photo_folder_name);
+
+        // Affiche imm�diatement l'�tat connu du produit DJI. Si le SDK n'a pas
+        // encore d�tect� le drone, l'interface reste sur � non connect� �.
+        refreshDroneConnectionStatus();
 
         btnGenerateGrid.setEnabled(false);
         btnStartMission.setEnabled(false);
@@ -187,7 +256,8 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         setupModeSelector();
         setupAltitudeSeekBar();
         setupSpeedSeekBar();
-        applyModeDefaults(currentMode); // initialise les sliders sur le mode TEST par défaut
+        setupAltitudeSpeedStepButtons();
+        applyModeDefaults(currentMode); // initialise les sliders sur le mode TEST par d�faut
 
         setupZoneDrawingControls();
 
@@ -196,54 +266,509 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         btnRecenterGps.setOnClickListener(v -> recenterOnCurrentLocation());
         btnSaveSession.setOnClickListener(v -> promptSaveSession());
         btnLoadSession.setOnClickListener(v -> promptLoadSession());
+        btnImportGeoJson.setOnClickListener(v -> openGeoJsonFilePicker());
+    }
+
+    private void openGeoJsonFilePicker() {
+        if (mMap == null) {
+            showPersistentMessage(
+                    "La carte n'est pas encore prête."
+            );
+            return;
+        }
+
+        /*
+         * Un seul bouton pour deux formats :
+         * - GeoJSON : .geojson / .json
+         * - KMZ     : .kmz
+         *
+         * Certains gestionnaires Android retournent des MIME génériques
+         * (application/zip ou application/octet-stream), donc on les accepte
+         * puis on identifie réellement le format grâce au nom du fichier.
+         */
+        geoJsonFilePicker.launch(new String[]{
+                "application/geo+json",
+                "application/json",
+                "text/plain",
+                "application/vnd.google-earth.kmz",
+                "application/zip",
+                "application/octet-stream"
+        });
+    }
+    private void importZoneFromUri(Uri uri) {
+        String fileName = getFileDisplayName(uri);
+        String lowerName = fileName.toLowerCase(Locale.ROOT);
+        String mimeType = getContentResolver().getType(uri);
+
+        boolean isKmz =
+                lowerName.endsWith(".kmz")
+                        || "application/vnd.google-earth.kmz".equalsIgnoreCase(mimeType);
+
+        boolean isGeoJson =
+                lowerName.endsWith(".geojson")
+                        || lowerName.endsWith(".json")
+                        || "application/geo+json".equalsIgnoreCase(mimeType)
+                        || "application/json".equalsIgnoreCase(mimeType)
+                        || "text/plain".equalsIgnoreCase(mimeType);
+
+        if (isKmz) {
+            importKmzFromUri(uri);
+            return;
+        }
+
+        if (isGeoJson) {
+            // Le pipeline GeoJSON historique est conservé.
+            importGeoJsonFromUri(uri);
+            return;
+        }
+
+        showImportError(
+                "Format non supporté.\n\n"
+                        + "Formats acceptés :\n"
+                        + "• GeoJSON (.geojson / .json)\n"
+                        + "• KMZ (.kmz)"
+        );
+    }
+    private String getFileDisplayName(Uri uri) {
+        String fileName = null;
+
+        try (Cursor cursor = getContentResolver().query(
+                uri,
+                new String[]{OpenableColumns.DISPLAY_NAME},
+                null,
+                null,
+                null
+        )) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) {
+                    fileName = cursor.getString(index);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Impossible de lire le nom du fichier sélectionné", e);
+        }
+
+        if (fileName == null || fileName.trim().isEmpty()) {
+            fileName = uri.getLastPathSegment();
+        }
+
+        return fileName == null ? "" : fileName;
+    }
+    private void importKmzFromUri(Uri uri) {
+        try (InputStream inputStream =
+                     getContentResolver().openInputStream(uri)) {
+
+            if (inputStream == null) {
+                showImportError("Impossible d'ouvrir le fichier KMZ.");
+                return;
+            }
+
+            List<LatLng> importedPoints =
+                    KmzParser.parseKmzPolygon(inputStream);
+
+            removeDuplicatedClosingPoint(importedPoints);
+
+            if (importedPoints.size() < 3) {
+                showImportError(
+                        "Le Polygon KMZ doit contenir au moins 3 points différents."
+                );
+                return;
+            }
+
+            if (!drawnPolygon.isEmpty()
+                    || zoneValidated
+                    || !generatedWaypoints.isEmpty()) {
+
+                confirmReplaceZone(importedPoints, "KMZ");
+
+            } else {
+
+                applyImportedZone(importedPoints, "KMZ");
+            }
+
+        } catch (IOException e) {
+            Log.e(TAG, "Erreur import KMZ", e);
+            showImportError(
+                    "Impossible de lire le fichier KMZ.\n\n"
+                            + safeErrorMessage(e)
+            );
+
+        } catch (SecurityException e) {
+            showImportError(
+                    "Android a refusé l'accès au fichier KMZ."
+            );
+
+        } catch (Exception e) {
+            Log.e(TAG, "Erreur inattendue import KMZ", e);
+            showImportError(
+                    "Erreur pendant l'import KMZ.\n\n"
+                            + safeErrorMessage(e)
+            );
+        }
+    }
+    private String readTextFile(Uri uri) throws IOException {
+        StringBuilder content = new StringBuilder();
+
+        try (InputStream inputStream =
+                     getContentResolver().openInputStream(uri)) {
+
+            if (inputStream == null) {
+                throw new IOException("Impossible d'ouvrir le fichier.");
+            }
+
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(
+                            inputStream,
+                            StandardCharsets.UTF_8
+                    )
+            )) {
+                String line;
+
+                while ((line = reader.readLine()) != null) {
+                    content.append(line).append('\n');
+                }
+            }
+        }
+
+        return content.toString();
     }
 
     /**
-     * Vérifie les permissions requises par le SDK DJI, les demande si manquantes.
+     * Supprime le dernier point lorsqu'il répète le premier point.
+     * Un Polygon GeoJSON est souvent fermé comme ceci : P1 → P2 → P3 → P4 → P1.
+     * Google Maps ferme déjà automatiquement le Polygon.
+     */
+    private void removeDuplicatedClosingPoint(List<LatLng> points) {
+        if (points == null || points.size() < 2) {
+            return;
+        }
+
+        LatLng first = points.get(0);
+        LatLng last = points.get(points.size() - 1);
+        double epsilon = 0.0000001;
+
+        boolean sameLatitude =
+                Math.abs(first.latitude - last.latitude) < epsilon;
+        boolean sameLongitude =
+                Math.abs(first.longitude - last.longitude) < epsilon;
+
+        if (sameLatitude && sameLongitude) {
+            points.remove(points.size() - 1);
+        }
+    }
+
+    /**
+     * Lit le fichier choisi, extrait le premier Polygon compatible
+     * et l'intègre dans l'application.
+     */
+    private void importGeoJsonFromUri(Uri uri) {
+        try {
+            String geoJsonText = readTextFile(uri);
+
+            if (geoJsonText.trim().isEmpty()) {
+                showImportError("Le fichier sélectionné est vide.");
+                return;
+            }
+
+            List<LatLng> importedPoints =
+                    GeoJsonParser.parsePolygon(geoJsonText);
+
+            removeDuplicatedClosingPoint(importedPoints);
+
+            if (importedPoints.size() < 3) {
+                showImportError(
+                        "Le Polygon GeoJSON doit contenir au moins 3 points différents."
+                );
+                return;
+            }
+
+            if (!drawnPolygon.isEmpty()
+                    || zoneValidated
+                    || !generatedWaypoints.isEmpty()) {
+
+                confirmReplaceZone(importedPoints, "GeoJSON");
+
+            } else {
+
+                applyImportedZone(importedPoints, "GeoJSON");
+            }
+
+        } catch (JSONException e) {
+            showImportError(
+                    "Le contenu GeoJSON n'est pas valide.\n\n"
+                            + safeErrorMessage(e)
+            );
+
+        } catch (IOException e) {
+            showImportError(
+                    "Impossible de lire le fichier GeoJSON sélectionné.\n\n"
+                            + safeErrorMessage(e)
+            );
+
+        } catch (SecurityException e) {
+            showImportError(
+                    "Android a refusé l'accès au fichier GeoJSON."
+            );
+
+        } catch (Exception e) {
+            Log.e(TAG, "Erreur import GeoJSON", e);
+            showImportError(
+                    "Erreur inattendue pendant l'import GeoJSON.\n\n"
+                            + safeErrorMessage(e)
+            );
+        }
+    }
+
+    /**
+     * Évite d'afficher « null » lorsque l'exception ne contient aucun message.
+     */
+    private String safeErrorMessage(Exception exception) {
+        String message = exception.getMessage();
+
+        if (message == null || message.trim().isEmpty()) {
+            return exception.getClass().getSimpleName();
+        }
+
+        return message;
+    }
+
+    /**
+     * Demande confirmation avant de remplacer une zone ou une grille existante.
+     */
+    private void confirmReplaceZone(
+            List<LatLng> importedPoints,
+            String format
+    ) {
+        new AlertDialog.Builder(this)
+                .setTitle("Remplacer la zone actuelle ?")
+                .setMessage(
+                        "Une zone ou une grille existe déjà.\n\n"
+                                + "L'import " + format
+                                + " remplacera la zone et supprimera "
+                                + "la grille actuelle non sauvegardée."
+                )
+                .setPositiveButton(
+                        "Importer",
+                        (dialog, which) ->
+                                applyImportedZone(importedPoints, format)
+                )
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    /**
+     * V�rifie la surface du Polygon import� avant de modifier la zone actuelle.
+     */
+    private void applyImportedZone(
+            List<LatLng> importedPoints,
+            String format
+    ) {
+        if (mMap == null) {
+            showImportError(
+                    "La carte Google Maps n'est pas encore prête."
+            );
+            return;
+        }
+
+        double areaHa = computePolygonAreaHectares(importedPoints);
+
+        if (currentMode == FlightSafetyConfig.FlightMode.TEST
+                && areaHa > FlightSafetyConfig.TEST_MAX_AREA_HA) {
+
+            new AlertDialog.Builder(this)
+                    .setTitle("⚠ Zone " + format + " large pour un test")
+                    .setMessage(String.format(
+                            Locale.FRANCE,
+                            "La zone importée fait environ %.2f ha, ce qui dépasse "
+                                    + "la taille recommandée pour un premier vol test (%.1f ha).\n\n"
+                                    + "Vérifiez attentivement le fichier avant de continuer.",
+                            areaHa,
+                            FlightSafetyConfig.TEST_MAX_AREA_HA
+                    ))
+                    .setPositiveButton(
+                            "Importer quand même",
+                            (dialog, which) ->
+                                    commitImportedZone(
+                                            importedPoints,
+                                            areaHa,
+                                            format
+                                    )
+                    )
+                    .setNegativeButton("Annuler l'import", null)
+                    .show();
+
+            return;
+        }
+
+        commitImportedZone(
+                importedPoints,
+                areaHa,
+                format
+        );
+    }
+
+    /**
+     * Remplace r�ellement l'�tat courant par la zone GeoJSON valid�e.
+     */
+    private void commitImportedZone(
+            List<LatLng> importedPoints,
+            double areaHa,
+            String format
+    ) {
+        clearZoneCompletely();
+
+        drawnPolygon.addAll(importedPoints);
+        currentSessionName = null;
+        loadedMissionStates = null;
+
+        centerMapOnImportedZone(importedPoints);
+        finalizeZoneValidation(areaHa);
+
+        tvSessionStatus.setVisibility(View.VISIBLE);
+        tvSessionStatus.setText(
+                "📂 Zone importée depuis un fichier " + format
+        );
+    }
+
+    /**
+     * Centre automatiquement Google Maps sur tous les points import�s.
+     */
+    private void centerMapOnImportedZone(List<LatLng> points) {
+        if (mMap == null || points == null || points.isEmpty()) {
+            return;
+        }
+
+        LatLngBounds.Builder boundsBuilder =
+                new LatLngBounds.Builder();
+
+        for (LatLng point : points) {
+            boundsBuilder.include(point);
+        }
+
+        try {
+            mMap.animateCamera(
+                    CameraUpdateFactory.newLatLngBounds(
+                            boundsBuilder.build(),
+                            80
+                    )
+            );
+
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            // Fallback si la carte n'a pas encore calcul� ses dimensions
+            // ou si les limites sont trop petites pour newLatLngBounds().
+            mMap.animateCamera(
+                    CameraUpdateFactory.newLatLngZoom(
+                            points.get(0),
+                            16f
+                    )
+            );
+        }
+    }
+
+    /**
+     * Affiche une erreur lisible sans fermer l'application.
+     */
+    private void showImportError(String message) {
+        new AlertDialog.Builder(this)
+                .setTitle("Import de zone impossible")
+                .setMessage(message)
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+
+    /**
+     * Remplace les anciens Toasts par un message qui ne dispara�t pas
+     * automatiquement. Les confirmations normales restent dans les
+     * TextView permanents de l'interface ; cette m�thode sert uniquement
+     * aux erreurs et avertissements importants.
+     */
+    private void showPersistentMessage(CharSequence message) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+
+            new AlertDialog.Builder(MainActivity.this)
+                    .setMessage(message)
+                    .setPositiveButton("OK", null)
+                    .show();
+        });
+    }
+
+    /**
+     * V�rifie les permissions requises par le SDK DJI, les demande si manquantes.
      */
     private void checkAndRequestPermissions() {
+        missingPermission.clear();
+
         for (String eachPermission : REQUIRED_PERMISSION_LIST) {
             if (ContextCompat.checkSelfPermission(this, eachPermission)
                     != PackageManager.PERMISSION_GRANTED) {
                 missingPermission.add(eachPermission);
             }
         }
+
         if (missingPermission.isEmpty()) {
             startSDKRegistration();
-        } else {
-            Toast.makeText(this, "Permissions requises pour le SDK DJI",
-                    Toast.LENGTH_SHORT).show();
-            ActivityCompat.requestPermissions(this,
-                    missingPermission.toArray(new String[0]),
-                    REQUEST_PERMISSION_CODE);
+            return;
         }
+
+        djiPermissionRequestInProgress = true;
+
+        // Pas de Toast temporaire ici : la bo�te de permission Android
+        // fournit d�j� le retour visuel n�cessaire.
+
+        ActivityCompat.requestPermissions(
+                this,
+                missingPermission.toArray(new String[0]),
+                REQUEST_PERMISSION_CODE
+        );
     }
 
     @Override
-    public void onRequestPermissionsResult(int requestCode,
-                                           String[] permissions,
-                                           int[] grantResults) {
+    public void onRequestPermissionsResult(
+            int requestCode,
+            String[] permissions,
+            int[] grantResults
+    ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQUEST_PERMISSION_CODE) {
-            for (int i = grantResults.length - 1; i >= 0; i--) {
-                if (grantResults[i] == PackageManager.PERMISSION_GRANTED) {
-                    missingPermission.remove(permissions[i]);
-                }
+
+        if (requestCode != REQUEST_PERMISSION_CODE) {
+            return;
+        }
+
+        djiPermissionRequestInProgress = false;
+
+        for (int i = 0; i < grantResults.length; i++) {
+            if (grantResults[i] == PackageManager.PERMISSION_GRANTED) {
+                missingPermission.remove(permissions[i]);
             }
         }
+
+        /*
+         * La demande DJI contient aussi les permissions de localisation.
+         * Si l'utilisateur vient de les accepter et que la carte est d�j� pr�te,
+         * on active imm�diatement la couche � Ma position �.
+         */
+        if (hasLocationPermission() && mMap != null) {
+            activateLocationAfterPermission();
+        }
+
         if (missingPermission.isEmpty()) {
             startSDKRegistration();
         } else {
-            Toast.makeText(this, "Permissions manquantes — SDK DJI non initialisé",
-                    Toast.LENGTH_LONG).show();
+            showPersistentMessage("Certaines permissions DJI ont été refusées. "
+                            + "La carte peut fonctionner, mais le SDK DJI peut rester non initialisé.");
         }
     }
 
     /**
-     * Enregistre l'app auprès du SDK DJI. Protégé par isRegistrationInProgress
-     * (AtomicBoolean) pour ne jamais enregistrer deux fois — remplace le
-     * hasSDKRegistered() déprécié en s'appuyant uniquement sur le callback
-     * onRegister() pour connaître l'état réel de l'enregistrement.
+     * Enregistre l'app aupr�s du SDK DJI. Prot�g� par isRegistrationInProgress
+     * (AtomicBoolean) pour ne jamais enregistrer deux fois ? remplace le
+     * hasSDKRegistered() d�pr�ci� en s'appuyant uniquement sur le callback
+     * onRegister() pour conna�tre l'�tat r�el de l'enregistrement.
      */
     private void startSDKRegistration() {
         if (isRegistrationInProgress.compareAndSet(false, true)) {
@@ -258,14 +783,13 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
                                 if (djiError == DJISDKError.REGISTRATION_SUCCESS) {
                                     Log.d(TAG, "SDK enregistré avec succès");
                                     DJISDKManager.getInstance().startConnectionToProduct();
-                                    runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                                            "SDK DJI enregistré", Toast.LENGTH_SHORT).show());
+                                    refreshDroneConnectionStatus();
+                                    // Pas de Toast temporaire : le statut DJI permanent
+                                    // est mis � jour dans le panneau de connexion.
                                 } else {
                                     Log.e(TAG, "Échec enregistrement : "
                                             + (djiError != null ? djiError.getDescription() : "inconnu"));
-                                    runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                                            "Échec enregistrement SDK — vérifiez la clé et internet",
-                                            Toast.LENGTH_LONG).show());
+                                    runOnUiThread(() -> showPersistentMessage("Échec enregistrement SDK — vérifiez la clé et internet"));
                                     // Permet un nouvel essai si l'enregistrement échoue
                                     isRegistrationInProgress.set(false);
                                 }
@@ -273,20 +797,37 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
 
                             @Override
                             public void onProductDisconnect() {
+
                                 Log.d(TAG, "Drone déconnecté");
+
+                                updateDroneConnectionStatus(null);
+
+                                // Pas de Toast temporaire : l'�tat permanent
+                                // � Drone : non connect� � suffit.
                             }
 
                             @Override
                             public void onProductConnect(BaseProduct product) {
-                                if (product != null) {
-                                    Log.d(TAG, "Drone connecté : " + product.getModel());
+
+                                if (product == null) {
+                                    return;
                                 }
+
+                                String modelName = String.valueOf(product.getModel());
+
+                                Log.d(TAG, "Drone connecté : " + modelName);
+
+                                updateDroneConnectionStatus(product);
+
+                                // Pas de Toast temporaire : l'�tat permanent
+                                // � Drone : connect� � affiche d�j� cette information.
                             }
 
                             @Override
                             public void onProductChanged(BaseProduct product) {
                                 Log.d(TAG, "Produit changé : "
                                         + (product != null ? product.getModel() : "null"));
+                                updateDroneConnectionStatus(product);
                             }
 
                             @Override
@@ -310,44 +851,174 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         }
     }
 
-    // ─────────────────────────────────────────────────────────────────
-    // Carte — initialisation et centrage GPS
-    // ─────────────────────────────────────────────────────────────────
+    // ?????????????????????????????????????????????????????????????????
+    // Carte ? initialisation et centrage GPS
+    // ?????????????????????????????????????????????????????????????????
 
     @Override
     public void onMapReady(GoogleMap googleMap) {
         mMap = googleMap;
 
+        mMap.getUiSettings().setScrollGesturesEnabled(true);
+        mMap.getUiSettings().setZoomGesturesEnabled(true);
+        mMap.getUiSettings().setRotateGesturesEnabled(true);
+        mMap.getUiSettings().setTiltGesturesEnabled(true);
         mMap.setOnMapClickListener(this::onMapTapped);
 
         if (hasLocationPermission()) {
-            enableMyLocationLayer();
-            centerOnLastKnownLocation();
+            activateLocationAfterPermission();
         } else {
-            requestLocationPermission();
-            // Vue par défaut en attendant la permission (large, pas centrée sur un lieu précis)
-            mMap.moveCamera(CameraUpdateFactory.newLatLngZoom(new LatLng(31.7917, -7.0926), 5));
+            /*
+             * Si la bo�te DJI demande d�j� les permissions, on ne lance pas
+             * une deuxi�me bo�te Android en m�me temps. Le callback
+             * onRequestPermissionsResult() activera ensuite le GPS automatiquement.
+             */
+            if (!djiPermissionRequestInProgress) {
+                requestLocationPermission();
+            }
+
+            // Vue par d�faut en attendant l'autorisation.
+            mMap.moveCamera(
+                    CameraUpdateFactory.newLatLngZoom(
+                            new LatLng(31.7917, -7.0926),
+                            5f
+                    )
+            );
         }
     }
 
     private boolean hasLocationPermission() {
-        return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
-                == PackageManager.PERMISSION_GRANTED;
+
+        boolean fineGranted =
+                ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.ACCESS_FINE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED;
+
+        boolean coarseGranted =
+                ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED;
+
+        return fineGranted || coarseGranted;
     }
 
     private void requestLocationPermission() {
-        ActivityCompat.requestPermissions(this,
-                new String[]{Manifest.permission.ACCESS_FINE_LOCATION},
-                REQUEST_LOCATION_PERMISSION);
+
+        if (hasLocationPermission()) {
+
+            activateLocationAfterPermission();
+            return;
+        }
+
+        locationPermissionLauncher.launch(
+                new String[]{
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                }
+        );
     }
 
+    @SuppressLint("MissingPermission")
     private void enableMyLocationLayer() {
-        if (mMap == null || !hasLocationPermission()) return;
-        try {
-            mMap.setMyLocationEnabled(true);
-        } catch (SecurityException ignored) {
-            // Permission révoquée entre le check et l'appel — improbable mais on protège.
+
+        if (mMap == null) {
+            return;
         }
+
+        if (!hasLocationPermission()) {
+            requestLocationPermission();
+            return;
+        }
+
+
+        mMap.setMyLocationEnabled(true);
+
+
+        mMap.getUiSettings().setMyLocationButtonEnabled(true);
+    }
+    private boolean isLocationServiceEnabled() {
+
+        LocationManager locationManager =
+                (LocationManager) getSystemService(LOCATION_SERVICE);
+
+        if (locationManager == null) {
+            return false;
+        }
+
+        boolean gpsEnabled = false;
+        boolean networkEnabled = false;
+
+        try {
+            gpsEnabled =
+                    locationManager.isProviderEnabled(
+                            LocationManager.GPS_PROVIDER
+                    );
+        } catch (Exception ignored) {
+        }
+
+        try {
+            networkEnabled =
+                    locationManager.isProviderEnabled(
+                            LocationManager.NETWORK_PROVIDER
+                    );
+        } catch (Exception ignored) {
+        }
+
+        return gpsEnabled || networkEnabled;
+    }
+    private void showEnableLocationDialog() {
+        if (locationSettingsDialogVisible || isFinishing()) {
+            return;
+        }
+
+        locationSettingsDialogVisible = true;
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Activer la localisation")
+                .setMessage(
+                        "L’autorisation est accordée, mais la localisation du téléphone "
+                                + "est désactivée. Activez-la pour afficher votre position "
+                                + "et la pastille bleue sur la carte."
+                )
+                .setCancelable(false)
+                .setPositiveButton("Activer", (d, which) -> {
+                    waitingForLocationSettings = true;
+                    locationSettingsDialogVisible = false;
+
+                    try {
+                        startActivity(
+                                new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                        );
+                    } catch (Exception e) {
+                        waitingForLocationSettings = false;
+                        showPersistentMessage("Impossible d’ouvrir les paramètres de localisation");
+                    }
+                })
+                .setNegativeButton("Annuler", (d, which) -> {
+                    waitingForLocationSettings = false;
+                    locationSettingsDialogVisible = false;
+                })
+                .create();
+
+        dialog.setOnDismissListener(d -> locationSettingsDialogVisible = false);
+        dialog.show();
+    }
+
+    private void activateLocationAfterPermission() {
+        if (!hasLocationPermission() || mMap == null) {
+            return;
+        }
+
+        enableMyLocationLayer();
+
+        if (!isLocationServiceEnabled()) {
+            showEnableLocationDialog();
+            return;
+        }
+
+        centerOnLastKnownLocation();
     }
 
     private void recenterOnCurrentLocation() {
@@ -355,47 +1026,265 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             requestLocationPermission();
             return;
         }
+
+        if (!isLocationServiceEnabled()) {
+            showEnableLocationDialog();
+            return;
+        }
+
+        enableMyLocationLayer();
         centerOnLastKnownLocation();
     }
 
     /**
-     * Utilise le LocationManager natif Android (pas de dépendance supplémentaire
-     * type FusedLocationProvider) pour récupérer la dernière position connue et
-     * centrer la carte. Suffisant pour un centrage initial sur le terrain de test.
+     * Centre la carte sur la meilleure position connue. Si aucune position
+     * n'est encore disponible, demande une position fra�che au LocationManager.
      */
+    @SuppressLint("MissingPermission")
     private void centerOnLastKnownLocation() {
-        if (!hasLocationPermission()) return;
+        if (mMap == null || !hasLocationPermission()) {
+            return;
+        }
+
+        if (!isLocationServiceEnabled()) {
+            showEnableLocationDialog();
+            return;
+        }
+
         try {
-            LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
-            if (lm == null) return;
+            LocationManager locationManager =
+                    (LocationManager) getSystemService(LOCATION_SERVICE);
 
-            Location best = null;
-            for (String provider : lm.getAllProviders()) {
+            if (locationManager == null) {
+                showPersistentMessage("Service de localisation indisponible.");
+                return;
+            }
+
+            Location bestLocation = null;
+
+            for (String provider : locationManager.getAllProviders()) {
                 try {
-                    Location loc = lm.getLastKnownLocation(provider);
-                    if (loc != null && (best == null || loc.getAccuracy() < best.getAccuracy())) {
-                        best = loc;
+                    Location candidate =
+                            locationManager.getLastKnownLocation(provider);
+
+                    if (candidate == null) {
+                        continue;
                     }
-                } catch (SecurityException | IllegalArgumentException ignored) {}
+
+                    if (bestLocation == null
+                            || candidate.getTime() > bestLocation.getTime()
+                            || (candidate.getTime() == bestLocation.getTime()
+                            && candidate.getAccuracy() < bestLocation.getAccuracy())) {
+                        bestLocation = candidate;
+                    }
+
+                } catch (SecurityException | IllegalArgumentException ignored) {
+                    // Un fournisseur peut ne pas �tre accessible avec une position approximative.
+                }
             }
 
-            if (best != null && mMap != null) {
-                LatLng here = new LatLng(best.getLatitude(), best.getLongitude());
-                mMap.moveCamera(CameraUpdateFactory.newLatLngZoom(here, 17));
-            } else {
-                Toast.makeText(this,
-                        "Position GPS indisponible pour le moment (activez le GPS et réessayez).",
-                        Toast.LENGTH_LONG).show();
+            if (bestLocation != null) {
+                moveCameraToLocation(bestLocation);
+                return;
             }
+
+            requestFreshLocation(locationManager);
+
         } catch (Exception e) {
-            Toast.makeText(this, "Impossible de récupérer la position : " + e.getMessage(),
-                    Toast.LENGTH_SHORT).show();
+            Log.e(TAG, "Impossible de récupérer la position", e);
+
+            showPersistentMessage("Impossible de récupérer la position : "
+                            + (e.getMessage() != null ? e.getMessage() : "erreur inconnue"));
         }
     }
 
-    // ─────────────────────────────────────────────────────────────────
+    /**
+     * Demande une seule nouvelle position lorsque getLastKnownLocation() est vide.
+     */
+    @SuppressLint("MissingPermission")
+    @SuppressWarnings("deprecation")
+    private void requestFreshLocation(LocationManager locationManager) {
+        String provider = null;
+
+        boolean fineGranted =
+                ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.ACCESS_FINE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED;
+
+        if (fineGranted
+                && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            provider = LocationManager.GPS_PROVIDER;
+        } else if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+            provider = LocationManager.NETWORK_PROVIDER;
+        } else if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            provider = LocationManager.GPS_PROVIDER;
+        }
+
+        if (provider == null) {
+            showEnableLocationDialog();
+            return;
+        }
+
+        // Pas de Toast temporaire pendant la recherche GPS.
+
+        try {
+            locationManager.requestSingleUpdate(
+                    provider,
+                    new LocationListener() {
+                        @Override
+                        public void onLocationChanged(Location location) {
+                            if (location != null) {
+                                moveCameraToLocation(location);
+                            }
+                        }
+
+                        @Override
+                        public void onProviderDisabled(String provider) {
+                            showEnableLocationDialog();
+                        }
+                    },
+                    Looper.getMainLooper()
+            );
+
+        } catch (SecurityException | IllegalArgumentException e) {
+            Log.e(TAG, "Demande de position fraîche impossible", e);
+
+            showPersistentMessage("Impossible d’obtenir une nouvelle position.");
+        }
+    }
+
+    private void moveCameraToLocation(Location location) {
+        if (mMap == null || location == null) {
+            return;
+        }
+
+        LatLng currentPosition =
+                new LatLng(
+                        location.getLatitude(),
+                        location.getLongitude()
+                );
+
+        mMap.animateCamera(
+                CameraUpdateFactory.newLatLngZoom(
+                        currentPosition,
+                        17f
+                )
+        );
+    }
+
+    /**
+     * Relit l'�tat r�el du produit DJI. Cette m�thode est utile quand on revient
+     * sur l'�cran de planification apr�s avoir allum�/�teint le drone.
+     */
+    private void refreshDroneConnectionStatus() {
+        BaseProduct product = null;
+
+        try {
+            product = DJISDKManager.getInstance().getProduct();
+        } catch (Exception e) {
+            Log.w(TAG, "État DJI indisponible : " + e.getMessage());
+        }
+
+        updateDroneConnectionStatus(product);
+    }
+
+    /**
+     * Met � jour le bandeau persistant � Drone connect� / non connect� �.
+     * Aucun contr�le de vol n'est effectu� ici : c'est uniquement de l'UI.
+     */
+    private void updateDroneConnectionStatus(BaseProduct product) {
+        final boolean connected =
+                product != null && product.isConnected();
+
+        final String modelName;
+        if (connected && product.getModel() != null) {
+            modelName = String.valueOf(product.getModel())
+                    .replace('_', ' ');
+        } else {
+            modelName = null;
+        }
+
+        runOnUiThread(() -> {
+            if (tvDroneConnectionStatus == null
+                    || tvDroneConnectionDetail == null) {
+                return;
+            }
+
+            if (connected) {
+                tvDroneConnectionStatus.setText("Drone : connecté");
+                tvDroneConnectionStatus.setTextColor(
+                        ContextCompat.getColor(
+                                MainActivity.this,
+                                R.color.color_safe
+                        )
+                );
+
+                if (modelName != null && !modelName.trim().isEmpty()) {
+                    tvDroneConnectionDetail.setText(
+                            "Liaison DJI active · " + modelName
+                    );
+                } else {
+                    tvDroneConnectionDetail.setText(
+                            "Liaison DJI active"
+                    );
+                }
+
+                tvDroneConnectionDetail.setTextColor(
+                        ContextCompat.getColor(
+                                MainActivity.this,
+                                R.color.color_text_secondary
+                        )
+                );
+
+            } else {
+                tvDroneConnectionStatus.setText("Drone : non connecté");
+                tvDroneConnectionStatus.setTextColor(
+                        ContextCompat.getColor(
+                                MainActivity.this,
+                                R.color.color_danger
+                        )
+                );
+                tvDroneConnectionDetail.setText(
+                        "Allumez le drone et la télécommande DJI."
+                );
+                tvDroneConnectionDetail.setTextColor(
+                        ContextCompat.getColor(
+                                MainActivity.this,
+                                R.color.color_text_secondary
+                        )
+                );
+            }
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+
+        // Synchronise le bandeau m�me si la connexion a chang� pendant que
+        // l'�cran de planification n'�tait pas au premier plan.
+        refreshDroneConnectionStatus();
+
+        if (mMap == null || !hasLocationPermission()) {
+            return;
+        }
+
+        /*
+         * R�active la couche apr�s un retour depuis les r�glages.
+         * setMyLocationEnabled(true) est n�cessaire pour la pastille bleue.
+         */
+        enableMyLocationLayer();
+
+        if (waitingForLocationSettings && isLocationServiceEnabled()) {
+            waitingForLocationSettings = false;
+            centerOnLastKnownLocation();
+        }
+    }
+
+    // ?????????????????????????????????????????????????????????????????
     // Dessin de la zone (polygone manuel)
-    // ─────────────────────────────────────────────────────────────────
+    // ?????????????????????????????????????????????????????????????????
 
     private void setupZoneDrawingControls() {
         btnDefineZone.setOnClickListener(v -> startDrawingMode());
@@ -406,8 +1295,8 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
 
     private void startDrawingMode() {
         if (zoneValidated) {
-            // On ne redessine pas par-dessus une zone déjà validée sans confirmation,
-            // pour éviter d'écraser par erreur une zone qu'on vient de valider.
+            // On ne redessine pas par-dessus une zone d�j� valid�e sans confirmation,
+            // pour �viter d'�craser par erreur une zone qu'on vient de valider.
             new AlertDialog.Builder(this)
                     .setTitle("Redéfinir la zone ?")
                     .setMessage("Une zone est déjà validée. La grille générée (si existante) sera effacée.")
@@ -455,8 +1344,8 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             polylineOverlay = null;
         }
         if (drawnPolygon.size() >= 2) {
-            // On ferme visuellement le tracé (dernier point → premier point) pour
-            // prévisualiser le polygone avant validation, sans encore créer le Polygon final.
+            // On ferme visuellement le trac� (dernier point ? premier point) pour
+            // pr�visualiser le polygone avant validation, sans encore cr�er le Polygon final.
             List<LatLng> loopPreview = new ArrayList<>(drawnPolygon);
             loopPreview.add(drawnPolygon.get(0));
             polylineOverlay = mMap.addPolyline(new PolylineOptions()
@@ -506,8 +1395,8 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             polygonOverlay = null;
         }
 
-        // Inconditionnel : même si generatedWaypoints était déjà vide (désync improbable
-        // mais possible), on s'assure qu'aucun marker de grille ne reste affiché.
+        // Inconditionnel : m�me si generatedWaypoints �tait d�j� vide (d�sync improbable
+        // mais possible), on s'assure qu'aucun marker de grille ne reste affich�.
         clearWaypointMarkers();
 
         zoneValidated = false;
@@ -522,7 +1411,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
 
     private void validateZone() {
         if (drawnPolygon.size() < 3) {
-            Toast.makeText(this, "Il faut au moins 3 points pour définir une zone.", Toast.LENGTH_SHORT).show();
+            showPersistentMessage("Il faut au moins 3 points pour définir une zone.");
             return;
         }
 
@@ -551,7 +1440,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         drawingMode = false;
         tvDrawingHint.setVisibility(View.GONE);
 
-        // Nettoyer les markers de sommets et le tracé provisoire, remplacés par le polygone final
+        // Nettoyer les markers de sommets et le trac� provisoire, remplac�s par le polygone final
         for (Marker m : polygonMarkers) {
             m.remove();
         }
@@ -567,9 +1456,8 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         updateZoneButtonsState();
         btnGenerateGrid.setEnabled(true);
 
-        Toast.makeText(this, String.format(Locale.FRANCE,
-                        "Zone validée : %d points, ~%.2f ha", drawnPolygon.size(), areaHa),
-                Toast.LENGTH_SHORT).show();
+        // Pas de Toast temporaire : updateZoneStatusLabel() affiche d�j�
+        // le r�sultat de validation de mani�re permanente.
     }
 
     private void drawFinalPolygon() {
@@ -602,6 +1490,10 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
 
     private void updateZoneButtonsState() {
         btnDefineZone.setEnabled(!drawingMode);
+
+        // Emp�che l'import d'un fichier pendant un dessin manuel en cours.
+        btnImportGeoJson.setEnabled(!drawingMode);
+
         btnUndoPoint.setEnabled(drawingMode && !drawnPolygon.isEmpty());
         btnResetZone.setEnabled(drawingMode || zoneValidated);
         btnValidateZone.setEnabled(drawingMode && drawnPolygon.size() >= 3);
@@ -622,10 +1514,10 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         double latPerM = 1.0 / 111320.0;
         double lngPerM = 1.0 / (111320.0 * Math.cos(Math.toRadians(midLat)));
 
-        // Conversion en mètres relatifs (équirectangulaire simple, ok à petite échelle)
+        // Conversion en m�tres relatifs (�quirectangulaire simple, ok � petite �chelle)
         List<double[]> pts = new ArrayList<>();
         for (LatLng p : poly) {
-            pts.add(new double[]{ p.longitude / lngPerM, p.latitude / latPerM });
+            pts.add(new double[]{p.longitude / lngPerM, p.latitude / latPerM});
         }
 
         double area = 0;
@@ -639,9 +1531,9 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         return area / SQM_PER_HECTARE;
     }
 
-    // ─────────────────────────────────────────────────────────────────
-    // Sélection du mode de vol (TEST / PRODUCTION)
-    // ─────────────────────────────────────────────────────────────────
+    // ?????????????????????????????????????????????????????????????????
+    // S�lection du mode de vol (TEST / PRODUCTION)
+    // ?????????????????????????????????????????????????????????????????
 
     private void setupModeSelector() {
         radioFlightMode.setOnCheckedChangeListener((group, checkedId) -> {
@@ -657,7 +1549,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     private void applyModeDefaults(FlightSafetyConfig.FlightMode mode) {
         if (mode == FlightSafetyConfig.FlightMode.TEST) {
             selectedAltitudeM = FlightSafetyConfig.TEST_DEFAULT_ALTITUDE_M; // 20m, mini SDK
-            selectedSpeedMs   = FlightSafetyConfig.TEST_DEFAULT_SPEED_MS;   // 0.5 m/s
+            selectedSpeedMs = FlightSafetyConfig.TEST_DEFAULT_SPEED_MS;   // 0.5 m/s
             tvModeWarning.setText("Mode TEST : altitude " + (int) FlightSafetyConfig.MIN_ALTITUDE_SDK_M +
                     "m (minimum accepté par le SDK DJI pour une mission automatique) et vitesse " +
                     FlightSafetyConfig.TEST_DEFAULT_SPEED_MS + " m/s. " +
@@ -669,7 +1561,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             tvModeWarning.setTextColor(Color.parseColor("#B71C1C"));
         } else {
             selectedAltitudeM = FlightSafetyConfig.PROD_DEFAULT_ALTITUDE_M; // 80m
-            selectedSpeedMs   = FlightSafetyConfig.PROD_DEFAULT_SPEED_MS;   // 8 m/s
+            selectedSpeedMs = FlightSafetyConfig.PROD_DEFAULT_SPEED_MS;   // 8 m/s
             tvModeWarning.setText("Mode PRODUCTION : paramètres de mission réelle. " +
                     "Assurez-vous d'avoir validé un vol test au préalable.");
             tvModeWarning.setTextColor(Color.parseColor("#E65100"));
@@ -691,7 +1583,9 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         updateSpeedLabel();
     }
 
-    /** Évite une IllegalArgumentException si jamais une valeur calculée sort des bornes du Slider. */
+    /**
+     * �vite une IllegalArgumentException si jamais une valeur calcul�e sort des bornes du Slider.
+     */
     private float clampToSliderRange(float value, float from, float to) {
         return Math.max(from, Math.min(to, value));
     }
@@ -713,18 +1607,19 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         // la valeur (garde-fou sécurité) et où on invalide la grille déjà générée.
         seekAltitude.addOnSliderTouchListener(new Slider.OnSliderTouchListener() {
             @Override
-            public void onStartTrackingTouch(Slider slider) {}
+            public void onStartTrackingTouch(Slider slider) {
+            }
 
             @Override
             public void onStopTrackingTouch(Slider slider) {
                 FlightSafetyConfig.ValidationResult result =
                         FlightSafetyConfig.validateAltitude(selectedAltitudeM);
                 if (!result.valid) {
-                    Toast.makeText(MainActivity.this, result.message, Toast.LENGTH_LONG).show();
+                    showPersistentMessage(result.message);
                     selectedAltitudeM = FlightSafetyConfig.clampAltitude(selectedAltitudeM);
                     syncSeekBarsFromSelectedValues();
                 } else if (result.isWarningOnly) {
-                    Toast.makeText(MainActivity.this, "⚠ " + result.message, Toast.LENGTH_LONG).show();
+                    showPersistentMessage("⚠ " + result.message);
                 }
                 invalidateGeneratedGrid();
             }
@@ -739,14 +1634,15 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
 
         seekSpeed.addOnSliderTouchListener(new Slider.OnSliderTouchListener() {
             @Override
-            public void onStartTrackingTouch(Slider slider) {}
+            public void onStartTrackingTouch(Slider slider) {
+            }
 
             @Override
             public void onStopTrackingTouch(Slider slider) {
                 FlightSafetyConfig.ValidationResult result =
                         FlightSafetyConfig.validateSpeed(selectedSpeedMs);
                 if (!result.valid) {
-                    Toast.makeText(MainActivity.this, result.message, Toast.LENGTH_LONG).show();
+                    showPersistentMessage(result.message);
                     selectedSpeedMs = FlightSafetyConfig.clampSpeed(selectedSpeedMs);
                     syncSeekBarsFromSelectedValues();
                 }
@@ -755,6 +1651,83 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         });
     }
 
+
+    /**
+     * Boutons +/- : réglage précis sans devoir viser exactement une valeur sur le Slider.
+     * Altitude : pas de 1 m. Vitesse : pas de 0,5 m/s.
+     */
+    private void setupAltitudeSpeedStepButtons() {
+        btnAltitudeMinus.setOnClickListener(v -> adjustAltitude(-1f));
+        btnAltitudePlus.setOnClickListener(v -> adjustAltitude(1f));
+        btnSpeedMinus.setOnClickListener(v -> adjustSpeed(-0.5f));
+        btnSpeedPlus.setOnClickListener(v -> adjustSpeed(0.5f));
+    }
+
+    private void adjustAltitude(float delta) {
+        float next = clampToSliderRange(
+                selectedAltitudeM + delta,
+                seekAltitude.getValueFrom(),
+                seekAltitude.getValueTo()
+        );
+        if (Math.abs(next - selectedAltitudeM) < 0.001f) {
+            return;
+        }
+        selectedAltitudeM = next;
+        seekAltitude.setValue(next);
+        updateAltitudeLabel();
+        invalidateGeneratedGrid();
+    }
+
+    private void adjustSpeed(float delta) {
+        float next = clampToSliderRange(
+                selectedSpeedMs + delta,
+                seekSpeed.getValueFrom(),
+                seekSpeed.getValueTo()
+        );
+        // Le Slider utilise un pas de 0,5 m/s : on verrouille la valeur au m�me pas.
+        next = Math.round(next * 2f) / 2f;
+        if (Math.abs(next - selectedSpeedMs) < 0.001f) {
+            return;
+        }
+        selectedSpeedMs = next;
+        seekSpeed.setValue(next);
+        updateSpeedLabel();
+        invalidateGeneratedGrid();
+    }
+
+    private String getPhotoFolderName() {
+        if (etPhotoFolderName == null) {
+            return "";
+        }
+        return etPhotoFolderName.getText() == null
+                ? ""
+                : etPhotoFolderName.getText().toString().trim();
+    }
+
+    private String sanitizePhotoFolderName(String value) {
+        if (value == null) {
+            return "";
+        }
+        String safe = value.trim()
+                .replaceAll("[\\/:*?\"<>|]", "_")
+                .replaceAll("\\s+", " ");
+        return safe.length() > 40 ? safe.substring(0, 40).trim() : safe;
+    }
+
+    private boolean validatePhotoFolderName() {
+        String name = sanitizePhotoFolderName(getPhotoFolderName());
+        if (name.isEmpty()) {
+            etPhotoFolderName.setError("Donnez un nom au dossier photos avant de lancer la mission.");
+            etPhotoFolderName.requestFocus();
+            return false;
+        }
+        etPhotoFolderName.setError(null);
+        if (!name.equals(getPhotoFolderName())) {
+            etPhotoFolderName.setText(name);
+            etPhotoFolderName.setSelection(name.length());
+        }
+        return true;
+    }
 
     private void updateAltitudeLabel() {
         tvAltitudeValue.setText(String.format(Locale.FRANCE, "%.0fm", selectedAltitudeM));
@@ -778,7 +1751,9 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         }
     }
 
-    /** Efface tous les markers de la grille (WP 0, 1, 2...) actuellement affichés sur la carte. */
+    /**
+     * Efface tous les markers de la grille (WP 0, 1, 2...) actuellement affichés sur la carte.
+     */
     private void clearWaypointMarkers() {
         for (Marker m : waypointMarkers) {
             m.remove();
@@ -792,8 +1767,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
 
     private void promptSaveSession() {
         if (!zoneValidated || generatedWaypoints.isEmpty()) {
-            Toast.makeText(this, "Générez d'abord la grille avant de sauvegarder la session.",
-                    Toast.LENGTH_LONG).show();
+            showPersistentMessage("Générez d'abord la grille avant de sauvegarder la session.");
             return;
         }
 
@@ -811,8 +1785,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
                 .setPositiveButton("Sauvegarder", (d, w) -> {
                     String name = input.getText().toString().trim();
                     if (name.isEmpty()) {
-                        Toast.makeText(this, "Nom de session vide, sauvegarde annulée.",
-                                Toast.LENGTH_SHORT).show();
+                        showPersistentMessage("Nom de session vide, sauvegarde annulée.");
                         return;
                     }
                     doSaveSession(name);
@@ -846,10 +1819,11 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         session.flightMode = currentMode.name();
         session.altitudeM = selectedAltitudeM;
         session.speedMs = selectedSpeedMs;
+        session.photoFolderName = sanitizePhotoFolderName(getPhotoFolderName());
         session.expectedWaypointCount = generatedWaypoints.size();
 
-        // Si on sauvegarde sous le même nom que la session déjà chargée, on conserve
-        // l'état des missions déjà accompli plutôt que de le réinitialiser à zéro.
+        // Si on sauvegarde sous le m�me nom que la session d�j� charg�e, on conserve
+        // l'�tat des missions d�j� accompli plut�t que de le r�initialiser � z�ro.
         if (name.equals(currentSessionName) && loadedMissionStates != null) {
             session.missionStates = loadedMissionStates;
         } else {
@@ -863,16 +1837,17 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
             loadedMissionStates = session.missionStates;
             tvSessionStatus.setText("💾 Session « " + name + " » sauvegardée");
             tvSessionStatus.setVisibility(View.VISIBLE);
-            Toast.makeText(this, "Session « " + name + " » sauvegardée", Toast.LENGTH_SHORT).show();
+            // Pas de Toast temporaire : tvSessionStatus affiche déjà
+            // la sauvegarde de manière permanente.
         } else {
-            Toast.makeText(this, "Échec de la sauvegarde de la session.", Toast.LENGTH_LONG).show();
+            showPersistentMessage("Échec de la sauvegarde de la session.");
         }
     }
 
     private void promptLoadSession() {
         List<String> names = MissionSessionStore.listSessionNames(this);
         if (names.isEmpty()) {
-            Toast.makeText(this, "Aucune session sauvegardée pour le moment.", Toast.LENGTH_LONG).show();
+            showPersistentMessage("Aucune session sauvegardée pour le moment.");
             return;
         }
 
@@ -901,13 +1876,12 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     private void doLoadSession(String name) {
         MissionSessionStore.Session session = MissionSessionStore.load(this, name);
         if (session == null) {
-            Toast.makeText(this, "Impossible de charger la session « " + name + " » " +
-                    "(fichier introuvable ou corrompu).", Toast.LENGTH_LONG).show();
+            showPersistentMessage("Impossible de charger la session « " + name + " » " +
+                    "(fichier introuvable ou corrompu).");
             return;
         }
         if (session.polygon.size() < 3) {
-            Toast.makeText(this, "Session « " + name + " » invalide : zone incomplète.",
-                    Toast.LENGTH_LONG).show();
+            showPersistentMessage("Session « " + name + " » invalide : zone incomplète.");
             return;
         }
 
@@ -932,6 +1906,9 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
 
         selectedAltitudeM = FlightSafetyConfig.clampAltitude(session.altitudeM);
         selectedSpeedMs = FlightSafetyConfig.clampSpeed(session.speedMs);
+        if (etPhotoFolderName != null) {
+            etPhotoFolderName.setText(session.photoFolderName == null ? "" : session.photoFolderName);
+        }
         syncSeekBarsFromSelectedValues();
         updateModeWarningTextOnly(); // sans réinitialiser les valeurs qu'on vient de charger
 
@@ -950,7 +1927,9 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         updateZoneButtonsState();
     }
 
-    /** Régénère silencieusement la grille (sans toasts) après chargement d'une session. */
+    /**
+     * Régénère silencieusement la grille (sans toasts) après chargement d'une session.
+     */
     private void regenerateGridFromLoadedSession(MissionSessionStore.Session session) {
         double overlap = FlightSafetyConfig.overlapForMode(currentMode);
         double sidelap = FlightSafetyConfig.sidelapForMode(currentMode);
@@ -992,15 +1971,15 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         btnStartMission.setText(alreadyDone > 0 ? "▶ Continuer mission" : "Lancer mission");
 
         if (total != session.expectedWaypointCount) {
-            Toast.makeText(this,
-                    "⚠ La grille régénérée (" + total + " WP) diffère du nombre attendu (" +
+            showPersistentMessage("⚠ La grille régénérée (" + total + " WP) diffère du nombre attendu (" +
                             session.expectedWaypointCount + " WP). L'algorithme de génération a peut-être " +
-                            "changé depuis la sauvegarde — vérifiez la mission avant de voler.",
-                    Toast.LENGTH_LONG).show();
+                            "changé depuis la sauvegarde — vérifiez la mission avant de voler.");
         }
     }
 
-    /** Met à jour uniquement le texte d'avertissement de mode sans toucher aux valeurs altitude/vitesse. */
+    /**
+     * Met à jour uniquement le texte d'avertissement de mode sans toucher aux valeurs altitude/vitesse.
+     */
     private void updateModeWarningTextOnly() {
         if (currentMode == FlightSafetyConfig.FlightMode.TEST) {
             tvModeWarning.setText("Mode TEST : altitude " + (int) FlightSafetyConfig.MIN_ALTITUDE_SDK_M +
@@ -1019,10 +1998,8 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
     // ─────────────────────────────────────────────────────────────────
 
     /**
-     * Segmente une liste de waypoints en sous-listes de chunkSize max, pour estimer
-     * le temps de vol par mission AVANT même d'aller sur MissionActivity (qui fait sa
-     * propre segmentation identique). Volontairement dupliqué ici en local plutôt que
-     * d'extraire une dépendance entre les deux activités pour un calcul aussi simple.
+     * Ancien helper de prévisualisation conservé pour compatibilité.
+     * Les segments obtenus sont uniquement techniques (limite DJI), jamais batterie.
      */
     private List<List<Waypoint>> segmentForPreview(List<Waypoint> all, int chunkSize) {
         List<List<Waypoint>> segments = new ArrayList<>();
@@ -1035,12 +2012,11 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
 
     private void generateGrid() {
         if (mMap == null) {
-            Toast.makeText(this, "Carte non prête", Toast.LENGTH_SHORT).show();
+            showPersistentMessage("Carte non prête");
             return;
         }
         if (!zoneValidated || drawnPolygon.size() < 3) {
-            Toast.makeText(this, "Définissez et validez une zone avant de générer la grille.",
-                    Toast.LENGTH_LONG).show();
+            showPersistentMessage("Définissez et validez une zone avant de générer la grille.");
             return;
         }
 
@@ -1048,13 +2024,13 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         FlightSafetyConfig.ValidationResult altResult =
                 FlightSafetyConfig.validateAltitude(selectedAltitudeM);
         if (!altResult.valid) {
-            Toast.makeText(this, altResult.message, Toast.LENGTH_LONG).show();
+            showPersistentMessage(altResult.message);
             return;
         }
         FlightSafetyConfig.ValidationResult speedResult =
                 FlightSafetyConfig.validateSpeed(selectedSpeedMs);
         if (!speedResult.valid) {
-            Toast.makeText(this, speedResult.message, Toast.LENGTH_LONG).show();
+            showPersistentMessage(speedResult.message);
             return;
         }
 
@@ -1093,41 +2069,49 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         }
 
         int total = generatedWaypoints.size();
-        int nbMissions = (int) Math.ceil(total / 99.0);
+        int technicalBlockCount = (int) Math.ceil(
+                total / (double) FlightSafetyConfig.MAX_WAYPOINTS_PER_DJI_MISSION
+        );
 
-        // Estimation du temps de vol PAR MISSION segmentée (99 WP max chacune), puisque
-        // chaque mission est volée séparément avec recharge de batterie entre chacune —
-        // c'est cette durée-là qui doit être comparée à l'autonomie de la batterie, pas
-        // le temps cumulé de toute la grille.
-        List<List<Waypoint>> previewMissions = segmentForPreview(generatedWaypoints, 99);
-        FlightTimeEstimator.Estimate worstEstimate = null;
-        for (List<Waypoint> m : previewMissions) {
-            FlightTimeEstimator.Estimate est = FlightTimeEstimator.estimate(m, selectedSpeedMs);
-            if (worstEstimate == null || est.durationSeconds > worstEstimate.durationSeconds) {
-                worstEstimate = est;
-            }
-        }
+        // Le superviseur a demandé une estimation de la MISSION COMPLÈTE.
+        // On ne découpe plus la mission selon la batterie. Les blocs de 99 WP
+        // éventuels sont uniquement une contrainte technique DJI.
+        FlightTimeEstimator.Estimate totalEstimate =
+                FlightTimeEstimator.estimate(
+                        generatedWaypoints,
+                        selectedSpeedMs,
+                        selectedAltitudeM
+                );
 
-        tvWaypointCount.setText(total + " waypoints générés — " + nbMissions +
-                " mission(s) segmentée(s) (99 WP max/mission DJI) — altitude " +
-                (int) selectedAltitudeM + "m, vitesse " + selectedSpeedMs + " m/s, overlap " +
-                (int) (overlap * 100) + "%/sidelap " + (int) (sidelap * 100) + "%");
+        tvWaypointCount.setText(
+                total + " waypoints générés — mission complète — "
+                        + technicalBlockCount
+                        + " bloc(s) technique(s) DJI si nécessaire ("
+                        + FlightSafetyConfig.MAX_WAYPOINTS_PER_DJI_MISSION
+                        + " WP max, aucun découpage batterie) — altitude "
+                        + (int) selectedAltitudeM + "m, vitesse " + selectedSpeedMs
+                        + " m/s, overlap " + (int) (overlap * 100)
+                        + "%/sidelap " + (int) (sidelap * 100) + "%"
+        );
         tvWaypointCount.setVisibility(View.VISIBLE);
 
-        if (worstEstimate != null) {
-            String timeMsg = "⏱ Mission la plus longue : ~" + worstEstimate.formatDuration() +
-                    " de vol (" + worstEstimate.formatDistance() + ")";
-            if (worstEstimate.exceedsBatteryCapacity) {
-                tvFlightTimeEstimate.setTextColor(Color.parseColor("#B71C1C"));
-                timeMsg += " — ⚠ DÉPASSE l'autonomie batterie (" +
-                        (int) FlightSafetyConfig.BATTERY_FLIGHT_TIME_MIN + " min) !";
-            } else if (worstEstimate.exceedsWarningThreshold) {
-                tvFlightTimeEstimate.setTextColor(Color.parseColor("#E65100"));
-                timeMsg += " — ⚠ proche de l'autonomie batterie (~" +
-                        (int) FlightSafetyConfig.BATTERY_FLIGHT_TIME_MIN + " min)";
-            } else {
-                tvFlightTimeEstimate.setTextColor(Color.parseColor("#2E7D32"));
-            }
+        if (totalEstimate != null && totalEstimate.durationSeconds > 0.0) {
+            String timeMsg = "⏱ Durée totale estimée : ~"
+                    + totalEstimate.formatDuration()
+                    + " (" + totalEstimate.formatDistance() + ")"
+                    + " — batteries estimées : "
+                    + totalEstimate.estimatedBatteryCount
+                    + " (indicatif, changement à "
+                    + FlightSafetyConfig.BATTERY_CHANGE_THRESHOLD_PERCENT
+                    + "%)";
+
+            tvFlightTimeEstimate.setTextColor(
+                    Color.parseColor(
+                            totalEstimate.estimatedBatteryCount > 1
+                                    ? "#E65100"
+                                    : "#2E7D32"
+                    )
+            );
             tvFlightTimeEstimate.setText(timeMsg);
             tvFlightTimeEstimate.setVisibility(View.VISIBLE);
         } else {
@@ -1138,14 +2122,11 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         btnStartMission.setText("Lancer mission");
         btnSaveSession.setEnabled(total > 0);
         if (total == 0) {
-            Toast.makeText(this, "Aucun waypoint généré : la zone est peut-être trop petite " +
-                    "par rapport à l'empreinte caméra à cette altitude.", Toast.LENGTH_LONG).show();
-        } else if (currentMode == FlightSafetyConfig.FlightMode.TEST) {
-            Toast.makeText(this, total + " waypoints — overlap réduit (mode TEST, photos non " +
-                    "exploitables pour cartographie)", Toast.LENGTH_LONG).show();
-        } else {
-            Toast.makeText(this, total + " waypoints affichés sur la carte", Toast.LENGTH_SHORT).show();
+            showPersistentMessage("Aucun waypoint généré : la zone est peut-être trop petite " +
+                    "par rapport à l'empreinte caméra à cette altitude.");
         }
+        // Aucun Toast de succès après génération :
+        // tvWaypointCount et tvFlightTimeEstimate restent visibles dans l'interface.
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -1154,25 +2135,28 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
 
     private void confirmAndGoToMission() {
         if (generatedWaypoints.isEmpty()) {
-            Toast.makeText(this, "Générez d'abord la grille", Toast.LENGTH_SHORT).show();
+            showPersistentMessage("Générez d'abord la grille");
             return;
         }
 
-        int nbMissions = (int) Math.ceil(generatedWaypoints.size() / 99.0);
+        if (!validatePhotoFolderName()) {
+            return;
+        }
+
+        int technicalBlockCount = (int) Math.ceil(
+                generatedWaypoints.size()
+                        / (double) FlightSafetyConfig.MAX_WAYPOINTS_PER_DJI_MISSION
+        );
         String modeLabel = currentMode == FlightSafetyConfig.FlightMode.TEST
                 ? "TEST (sûr)" : "PRODUCTION";
         double areaHa = computePolygonAreaHectares(drawnPolygon);
 
-        // Temps de vol estimé de la mission la plus longue (celle qui doit tenir sur
-        // une seule charge de batterie) — la même logique que l'affichage après génération.
-        List<List<Waypoint>> previewMissions = segmentForPreview(generatedWaypoints, 99);
-        FlightTimeEstimator.Estimate worstEstimate = null;
-        for (List<Waypoint> m : previewMissions) {
-            FlightTimeEstimator.Estimate est = FlightTimeEstimator.estimate(m, selectedSpeedMs);
-            if (worstEstimate == null || est.durationSeconds > worstEstimate.durationSeconds) {
-                worstEstimate = est;
-            }
-        }
+        FlightTimeEstimator.Estimate totalEstimate =
+                FlightTimeEstimator.estimate(
+                        generatedWaypoints,
+                        selectedSpeedMs,
+                        selectedAltitudeM
+                );
 
         StringBuilder msg = new StringBuilder();
         msg.append("Mode : ").append(modeLabel).append("\n")
@@ -1180,18 +2164,25 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
                 .append(String.format(Locale.FRANCE, "%.2f", areaHa)).append(" ha\n")
                 .append("Altitude : ").append((int) selectedAltitudeM).append(" m\n")
                 .append("Vitesse : ").append(selectedSpeedMs).append(" m/s\n")
-                .append("Waypoints : ").append(generatedWaypoints.size())
-                .append(" (").append(nbMissions).append(" mission(s) séquentielle(s))\n");
+                .append("Dossier photos : ").append(sanitizePhotoFolderName(getPhotoFolderName())).append("\n")
+                .append("Waypoints : ").append(generatedWaypoints.size()).append("\n")
+                .append("Mission : complète, sans découpage batterie\n")
+                .append("Blocs techniques DJI : ").append(technicalBlockCount)
+                .append(" (99 WP max/bloc)\n");
 
-        if (worstEstimate != null) {
-            msg.append("⏱ Mission la plus longue : ~").append(worstEstimate.formatDuration())
-                    .append(" de vol estimé (autonomie batterie ~")
-                    .append((int) FlightSafetyConfig.BATTERY_FLIGHT_TIME_MIN).append(" min)\n");
-            if (worstEstimate.exceedsBatteryCapacity) {
-                msg.append("🚨 ATTENTION : cette estimation DÉPASSE l'autonomie de la batterie ! ")
-                        .append("Le drone risque de ne pas pouvoir terminer la mission.\n");
-            } else if (worstEstimate.exceedsWarningThreshold) {
-                msg.append("⚠ Proche de l'autonomie batterie — gardez une marge de sécurité.\n");
+        if (totalEstimate != null && totalEstimate.durationSeconds > 0.0) {
+            msg.append("⏱ Durée totale estimée : ~")
+                    .append(totalEstimate.formatDuration())
+                    .append("\n")
+                    .append("🔋 Batteries estimées : ")
+                    .append(totalEstimate.estimatedBatteryCount)
+                    .append(" (indicatif)\n")
+                    .append("Seuil de changement batterie : ")
+                    .append(FlightSafetyConfig.BATTERY_CHANGE_THRESHOLD_PERCENT)
+                    .append("%\n");
+
+            if (totalEstimate.estimatedBatteryCount > 1) {
+                msg.append("Workflow prévu : checkpoint → RTH → remplacement batterie → nouveau pré-vol → reprise.\n");
             }
         }
         msg.append("\n");
@@ -1246,6 +2237,7 @@ public class MainActivity extends AppCompatActivity implements OnMapReadyCallbac
         intent.putExtra("altitude_m", selectedAltitudeM);
         intent.putExtra("speed_ms", selectedSpeedMs);
         intent.putExtra("session_name", currentSessionName);
+        intent.putExtra("photo_folder_name", sanitizePhotoFolderName(getPhotoFolderName()));
         // On stocke les waypoints dans un singleton pour éviter la limite de taille d'Intent
         MissionDataHolder.getInstance().setWaypoints(generatedWaypoints);
         // Le polygone source aussi, pour pouvoir l'afficher en fond sur la carte de suivi

@@ -1,0 +1,60 @@
+DronePlanner - audit/corrections du dossier main
+Date: 2026-09-10
+
+Corrections structurelles appliquées :
+
+1) res/layout-sw600dp-land/activity_main.xml
+   - Le fichier contenait par erreur une copie exacte de activity_mission.xml.
+   - Cela supprimait tous les IDs attendus par MainActivity en tablette paysage
+     (btn_start_mission, btn_generate_grid, map, sliders, etc.) et pouvait provoquer
+     un NullPointerException immédiatement après le Splash / pendant la demande
+     de permission de localisation.
+   - Remplacé par le vrai écran de planification tablette paysage : 70 % Google Maps
+     à gauche et 30 % commandes à droite, sans grande glisse de page.
+   - Tous les IDs utilisés par MainActivity sont conservés.
+
+2) res/layout/activity_mission.xml
+3) res/layout-sw600dp/activity_mission.xml
+   - Ajout d'une couche d'overlay FPV au-dessus du contenu existant.
+   - Ajout de fpv_overlay_host et btn_fpv_floating afin que le bouton FPV soit
+     disponible sur téléphone et tablette portrait, pas seulement en paysage.
+   - Le contenu mission existant reste intact dans MapAwareNestedScrollView.
+
+4) java/com/pfa/droneplanner/MissionActivity.java
+   - Correction du comportement Logs/Carte selon le layout :
+       * tablette paysage 70/30 : carte toujours visible à gauche ;
+       * téléphone/tablette portrait : Logs et Carte s'alternent comme avant.
+   - Le FPV flottant existant est conservé : bouton déplaçable, fenêtre dans le coin,
+     Activer/Désactiver sous le cadre, arrêt FPV sans toucher aux photos ni à la mission.
+
+5) java/com/pfa/droneplanner/utils/FlightTelemetryMonitor.java
+   - Nettoyage des caractères UTF-8 corrompus dans les commentaires.
+   - Aucune logique de sécurité/batterie/RTH modifiée.
+
+6) Nettoyage
+   - Suppression de MissionActivity.java.before_icon_fix du paquet corrigé afin
+     d'éviter la confusion avec le vrai fichier compilé.
+
+Contrôles statiques effectués :
+- Tous les XML du dossier res sont syntaxiquement valides.
+- Aucune référence projet @drawable/@color/@dimen/@string/@style/@layout manquante détectée.
+- Tous les IDs utilisés par MainActivity existent dans activity_main.xml,
+  layout-sw600dp/activity_main.xml et layout-sw600dp-land/activity_main.xml.
+- Tous les IDs principaux utilisés par MissionActivity existent dans les trois variantes
+  activity_mission.xml ; les IDs internes du composant FPV existent dans view_mission_fpv.xml.
+- activity_main.xml paysage et activity_mission.xml paysage ne sont plus des copies identiques.
+
+IMPORTANT :
+Ce paquet contient uniquement le dossier main fourni. Aucun build Gradle complet n'a pu être
+exécuté ici car l'archive ne contient pas le projet Gradle complet. Après remplacement,
+faire : Build > Make Project, puis lancer d'abord sans hélices / sans mission réelle.
+
+
+=== AJOUT 2026-09-10 : SPLIT GLISSABLE + FPV LIBRE ===
+- layout-sw600dp-land/activity_main.xml : séparation Carte/Commandes glissable (70/30 par défaut).
+- layout-sw600dp-land/activity_mission.xml : séparation Carte/Commandes glissable, onglet Carte supprimé en paysage.
+- ResizableSplitLayout.java : nouveau composant de redimensionnement.
+- DraggableResizableFpvLayout.java : fenêtre FPV déplaçable et redimensionnable.
+- view_mission_fpv.xml : vidéo extensible + barre de déplacement + poignée de redimensionnement.
+- MissionActivity.java : TabLayout rendu optionnel pour conserver téléphone/tablette portrait.
+- fpv_overlay_host couvre tout l'écran en tablette paysage afin que la caméra puisse circuler partout.

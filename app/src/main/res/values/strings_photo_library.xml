@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="media_library_title">Photos du drone</string>
+    <string name="media_refresh">Actualiser</string>
+    <string name="media_back_to_folders">Dossiers</string>
+    <string name="media_status_loading_drone">Lecture de la carte SD DJI…</string>
+    <string name="media_status_local_only">Drone non connecté : chargement de l’historique local…</string>
+    <string name="media_status_connected_count">Stockage DJI connecté • %1$d image(s) disponible(s)</string>
+    <string name="media_status_local_error">Stockage DJI indisponible. Historique local affiché. %1$s</string>
+    <string name="media_empty_library">Aucune photo trouvée sur le drone ni dans l’historique DronePlanner.</string>
+    <string name="media_empty_folder">Ce dossier ne contient aucune photo.</string>
+    <string name="media_folder_count">%1$d photo(s)</string>
+    <string name="media_unclassified">Non classée</string>
+    <string name="media_photo_content_description">Miniature de la photo du drone</string>
+    <string name="media_close">Fermer</string>
+    <string name="media_local_only_preview">L’original est sur le drone. Connectez le drone pour charger la preview.</string>
+    <string name="media_preview_error">Preview indisponible : %1$s</string>
+</resources>

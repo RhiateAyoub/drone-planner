@@ -3,246 +3,2046 @@ package com.pfa.droneplanner.utils;
 import android.os.Handler;
 import android.os.Looper;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 
-import dji.common.flightcontroller.FlightControllerState;
 import dji.common.battery.BatteryState;
+import dji.common.error.DJIError;
+import dji.common.flightcontroller.BatteryThresholdBehavior;
+import dji.common.flightcontroller.FlightControllerState;
+import dji.common.flightcontroller.FlightWindWarning;
+import dji.common.flightcontroller.GPSSignalLevel;
+import dji.common.flightcontroller.GoHomeAssessment;
+import dji.common.model.LocationCoordinate2D;
+import dji.common.util.CommonCallbacks;
+import dji.sdk.battery.Battery;
 import dji.sdk.flightcontroller.FlightController;
 import dji.sdk.products.Aircraft;
 import dji.sdk.sdkmanager.DJISDKManager;
-
+import dji.common.flightcontroller.SmartRTHState;
 /**
- * Surveille en continu l'état vital du drone : altitude, vitesse, batterie,
- * signal GPS, mode de vol (manuel / mission / RTH).
+ * Surveillance de sécurité et télémétrie temps réel.
  *
- * Déclenche des callbacks de sécurité (failsafes) :
- *  - batterie faible  → recommandation de RTH
- *  - batterie critique → RTH forcé automatiquement
- *  - perte du nombre de satellites GPS → alerte (le SDK gère lui-même
- *    l'atterrissage/hover de sécurité en cas de perte totale de signal RC,
- *    mais on remonte l'info à l'utilisateur)
+ * Cette classe :
  *
- * Cette classe NE remplace PAS les sécurités internes du firmware DJI
- * (failsafe RC, atterrissage auto batterie critique géré par le drone lui
- * même) : elle vient EN PLUS, côté app, pour informer l'utilisateur et lui
- * permettre de réagir plus tôt (avant que le firmware n'agisse seul).
+ * 1. surveille l'état du drone / RC / GPS / Home Point ;
+ * 2. récupère les informations détaillées de batterie ;
+ * 3. calcule la puissance électrique instantanée ;
+ * 4. mesure l'énergie consommée depuis le début d'une mission ;
+ * 5. récupère les tensions des cellules ;
+ * 6. récupère le GoHomeAssessment calculé par DJI ;
+ * 7. calcule la distance réelle Drone <-> Home ;
+ * 8. surveille vent / IMU / comportement batterie DJI ;
+ * 9. utilise un seuil RTH dynamique plutôt qu'un simple 25 % fixe.
+ *
+ * IMPORTANT :
+ * les protections internes du contrôleur DJI restent prioritaires.
  */
 public class FlightTelemetryMonitor {
 
+    // ????????????????????????????????????????????????????????????????
+    // ? ? LISTENER                                                ?
+    // ????????????????????????????????????????????????????????????????
+
+    public enum ConnectionHealth {
+        DISCONNECTED,
+        RECONNECTING,
+        CONNECTED,
+        TELEMETRY_STALE
+    }
+
+    public enum SafetyReturnCause {
+        DJI_GO_HOME,
+        DYNAMIC_RESERVE,
+        CRITICAL_BATTERY
+    }
+
     public interface TelemetryListener {
-        void onTelemetryUpdate(TelemetrySnapshot snapshot);
-        /** Appelé une seule fois lors du franchissement du seuil critique. */
-        void onAutoRTHTriggered(String reason);
-        /** Appelé une seule fois lors du passage sous le seuil "faible". */
-        void onLowBatteryWarning(int percent);
+
+        void onTelemetryUpdate(
+                TelemetrySnapshot snapshot
+        );
+
+        /**
+         * Situation critique déjà prise en charge par DJI, par exemple
+         * LAND_IMMEDIATELY. DronePlanner informe l'UI sans combattre DJI.
+         */
+        void onAutoRTHTriggered(
+                String reason
+        );
+
+        /**
+         * Demande de retour de sécurité. MissionActivity doit d'abord
+         * sauvegarder le checkpoint, puis coordonner l'arrêt de la mission
+         * waypoint et le RTH.
+         */
+        default void onSafetyReturnRequired(
+                String reason,
+                SafetyReturnCause cause
+        ) {
+        }
+
+        /** Avertissement batterie faible. */
+        void onLowBatteryWarning(
+                int percent
+        );
+    }
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? SNAPSHOT COMPLET                                        ?
+    // ????????????????????????????????????????????????????????????????
+
+    /**
+     * Échantillon de position horodaté utilisé pour rattacher une photo
+     * à la position réelle la plus proche du FlightController.
+     */
+    public static class PositionSample {
+        public final long timestampMs;
+        public final double latitude;
+        public final double longitude;
+        public final double altitude;
+        public final boolean valid;
+
+        public PositionSample(long timestampMs, double latitude, double longitude,
+                              double altitude, boolean valid) {
+            this.timestampMs = timestampMs;
+            this.latitude = latitude;
+            this.longitude = longitude;
+            this.altitude = altitude;
+            this.valid = valid;
+        }
     }
 
     public static class TelemetrySnapshot {
+
+        // ?????????????????????????????????????????????
+        // ? VOL
+        // ?????????????????????????????????????????????
+
         public float altitudeM = 0f;
+
         public float horizontalSpeedMs = 0f;
+
         public float verticalSpeedMs = 0f;
-        public int batteryPercent = -1;
-        public int gpsSatelliteCount = -1;
-        public boolean gpsSignalWeak = false;
+
         public boolean isFlying = false;
+
         public boolean isGoingHome = false;
+
         public boolean motorsOn = false;
-        public String flightModeString = "—";
-        // Position GPS horizontale du drone, pour le suivi en temps réel sur la carte.
-        // hasValidPosition = false si la donnée n'est pas (encore) disponible — le SDK
-        // DJI peut retourner des coordonnées invalides (souvent proches de 0,0 ou NaN)
-        // tant que le GPS n'a pas de fix, donc on ne se contente pas de vérifier que
-        // l'objet location n'est pas null.
+
+        public String flightModeString = "?";
+
+
+        // ?????????????????????????????????????????????
+        // ? CONNEXION
+        // ?????????????????????????????????????????????
+
+        public boolean droneConnected = false;
+
+        public String droneModelName = "?";
+
+        public boolean remoteControllerConnected = false;
+
+        /** Santé du flux de télémétrie FlightController. */
+        public ConnectionHealth connectionHealth = ConnectionHealth.DISCONNECTED;
+
+        /** Âge du dernier callback FlightController connu. */
+        public long telemetryAgeMs = Long.MAX_VALUE;
+
+        /** true seulement si les données batterie viennent d'un callback récent. */
+        public boolean hasFreshBatteryData = false;
+
+        /** Âge du dernier callback BatteryState. */
+        public long batteryDataAgeMs = Long.MAX_VALUE;
+
+        /** Snapshot publié par le watchdog sans FlightControllerState complet. */
+        public boolean connectionOnly = false;
+
+
+        // ?????????????????????????????????????????????
+        // ? POSITION DU DRONE
+        // ?????????????????????????????????????????????
+
         public double latitude = 0.0;
+
         public double longitude = 0.0;
+
         public boolean hasValidPosition = false;
+
+
+        // ?????????????????????????????????????????????
+        // ? HOME POINT
+        // ?????????????????????????????????????????????
+
+        public boolean homePointSet = false;
+
+        public boolean hasValidHomeLocation = false;
+
+        public double homeLatitude = 0.0;
+
+        public double homeLongitude = 0.0;
+
+        /**
+         * Distance horizontale actuelle Drone -> Home.
+         */
+        public double distanceToHomeM = -1.0;
+
+
+        // ?????????????????????????????????????????????
+        // ? GPS
+        // ?????????????????????????????????????????????
+
+        public int gpsSatelliteCount = -1;
+
+        public boolean gpsSignalWeak = false;
+
+        public GPSSignalLevel gpsSignalLevel =
+                GPSSignalLevel.NONE;
+
+
+        // ?????????????????????????????????????????????
+        // ? IMU
+        // ?????????????????????????????????????????????
+
+        public boolean imuPreheating = false;
+
+
+        // ?????????????????????????????????????????????
+        // ? VENT
+        // ?????????????????????????????????????????????
+
+        public FlightWindWarning windWarning =
+                FlightWindWarning.UNKNOWN;
+
+        /**
+         * -1 = inconnu
+         *  0 = aucun warning
+         *  1 = vent élevé
+         *  2 = vent fort
+         */
+        public int windWarningLevel = -1;
+
+
+        // ?????????????????????????????????????????????
+        // ? BATTERIE
+        // ?????????????????????????????????????????????
+
+        public int batteryPercent = -1;
+
+        /**
+         * Charge restante réelle en mAh.
+         */
+        public int batteryRemainingMah = -1;
+
+        /**
+         * Capacité maximale actuelle après vieillissement.
+         */
+        public int batteryFullChargeCapacityMah = -1;
+
+        /**
+         * Capacité nominale lorsque batterie neuve.
+         */
+        public int batteryDesignCapacityMah = -1;
+
+        public int batteryVoltageMv = -1;
+
+        /**
+         * DJI retourne normalement une valeur négative
+         * pendant la décharge.
+         */
+        public int batteryCurrentMa = 0;
+
+        public float batteryTemperatureC = Float.NaN;
+
+        /**
+         * Lifetime fourni par DJI si supporté.
+         */
+        public int batteryLifetimePercent = -1;
+
+        public int batteryDischargeCount = -1;
+
+
+        // ?????????????????????????????????????????????
+        // ? ÉNERGIE
+        // ?????????????????????????????????????????????
+
+        /**
+         * Puissance électrique instantanée positive en W.
+         */
+        public double batteryPowerW = 0.0;
+
+        /**
+         * Énergie mesurée depuis le dernier resetEnergyTracking().
+         */
+        public double consumedEnergyWh = 0.0;
+
+        /**
+         * FullChargeCapacity / DesignCapacity.
+         */
+        public double batteryCapacityHealthPercent = -1.0;
+
+
+        // ?????????????????????????????????????????????
+        // ? CELLULES
+        // ?????????????????????????????????????????????
+
+        public Integer[] cellVoltagesMv = null;
+
+        public int minCellVoltageMv = -1;
+
+        public int maxCellVoltageMv = -1;
+
+        public int cellImbalanceMv = -1;
+
+
+        // ?????????????????????????????????????????????
+        // ? GO HOME ASSESSMENT DJI
+        // ?????????????????????????????????????????????
+
+        /**
+         * Batterie estimée nécessaire pour rentrer
+         * et atterrir.
+         */
+        public int djiBatteryNeededToGoHomePercent = -1;
+
+        /**
+         * Batterie estimée nécessaire pour descendre
+         * verticalement et atterrir depuis la hauteur actuelle.
+         */
+        public int djiBatteryNeededToLandPercent = -1;
+
+        /**
+         * Temps restant estimé DJI.
+         */
+        public int djiRemainingFlightTimeSec = -1;
+
+        /**
+         * Temps estimé pour rejoindre Home.
+         */
+        public int djiTimeNeededToGoHomeSec = -1;
+
+        /**
+         * Temps estimé pour descendre et atterrir.
+         */
+        public int djiTimeNeededToLandSec = -1;
+
+        /**
+         * Rayon maximal permettant encore un retour.
+         */
+        public float djiMaxSafeRadiusM = -1f;
+
+        /**
+         * DJI estime qu'il faut rentrer maintenant.
+         */
+        public boolean djiAircraftShouldGoHome = false;
+
+
+        // ?????????????????????????????????????????????
+        // ? COMPORTEMENT BATTERIE DJI
+        // ?????????????????????????????????????????????
+
+        public BatteryThresholdBehavior batteryThresholdBehavior =
+                BatteryThresholdBehavior.UNKNOWN;
+
+        public boolean lowerThanBatteryWarningThreshold = false;
+
+        public boolean lowerThanSeriousBatteryWarningThreshold = false;
+
+
+        // ?????????????????????????????????????????????
+        // ? SEUIL DYNAMIQUE DRONEPLANNER
+        // ?????????????????????????????????????????????
+
+        /**
+         * Seuil réel utilisé par DronePlanner :
+         *
+         * max(
+         *   réserve minimale,
+         *   besoin DJI retour + marge DronePlanner
+         * )
+         */
+        public int dynamicRthTriggerPercent =
+                FlightSafetyConfig.MIN_PROTECTED_RESERVE_PERCENT;
     }
 
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final List<TelemetryListener> listeners = new ArrayList<>();
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? THREADING                                               ?
+    // ????????????????????????????????????????????????????????????????
+
+    private final Handler mainHandler =
+            new Handler(Looper.getMainLooper());
+
+    private final List<TelemetryListener> listeners =
+            new ArrayList<>();
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? ÉTAT FAILSAFE                                           ?
+    // ????????????????????????????????????????????????????????????????
 
     private boolean autoRthFired = false;
+
     private boolean lowBatteryWarned = false;
+
+    private boolean criticalLandingEventFired = false;
 
     private boolean attached = false;
 
-    public void addListener(TelemetryListener l) {
-        listeners.add(l);
-    }
+    private static final long WATCHDOG_INTERVAL_MS = 1000L;
+    private static final long TELEMETRY_STALE_MS = 6000L;
+    private static final long BATTERY_DATA_STALE_MS = 6000L;
 
-    public void removeListener(TelemetryListener l) {
-        listeners.remove(l);
-    }
+    private volatile long lastFlightStateCallbackMs = 0L;
+    private volatile long lastBatteryStateCallbackMs = 0L;
 
-    /** Réinitialise les drapeaux "déjà déclenché" — à appeler au début d'une nouvelle mission. */
-    public void resetFailsafeFlags() {
-        autoRthFired = false;
-        lowBatteryWarned = false;
-    }
+    // Historique court de positions réelles pour le géoréférencement photo.
+    private static final int MAX_POSITION_HISTORY_SAMPLES = 1200;
+    private static final long MAX_POSITION_HISTORY_AGE_MS = 120_000L;
+    private final Object positionHistoryLock = new Object();
+    private final Deque<PositionSample> positionHistory = new ArrayDeque<>();
 
-    private FlightController getFlightController() {
-        try {
-            Object product = DJISDKManager.getInstance().getProduct();
-            if (product instanceof Aircraft) {
-                return ((Aircraft) product).getFlightController();
+    private FlightController boundFlightController = null;
+    private Battery boundBattery = null;
+
+    private boolean watchdogRunning = false;
+    private boolean batteryMonitoringRequested = false;
+
+    private final Runnable connectionWatchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (!watchdogRunning) return;
+
+            ensureFlightControllerBinding();
+            if (batteryMonitoringRequested) {
+                ensureBatteryBinding();
             }
-        } catch (Exception e) {
-            // SDK pas prêt / pas de produit connecté
+
+            ConnectionHealth health = getCurrentConnectionHealth();
+            if (health != ConnectionHealth.CONNECTED) {
+                publishConnectionOnlySnapshot();
+            }
+
+            mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MS);
         }
+    };
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? DERNIÈRES DONNÉES BATTERIE                              ?
+    // ????????????????????????????????????????????????????????????????
+
+    private volatile int lastKnownBatteryPercent = -1;
+
+    private volatile int lastRemainingMah = -1;
+
+    private volatile int lastFullChargeCapacityMah = -1;
+
+    private volatile int lastDesignCapacityMah = -1;
+
+    private volatile int lastVoltageMv = -1;
+
+    private volatile int lastCurrentMa = 0;
+
+    private volatile float lastTemperatureC = Float.NaN;
+
+    private volatile int lastLifetimePercent = -1;
+
+    private volatile int lastDischargeCount = -1;
+
+    private volatile double lastPowerW = 0.0;
+
+    private volatile Integer[] lastCellVoltagesMv = null;
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? MESURE D'ÉNERGIE                                        ?
+    // ????????????????????????????????????????????????????????????????
+
+    private final Object energyLock =
+            new Object();
+
+    private double consumedEnergyWh = 0.0;
+
+    private long lastEnergySampleNanos = 0L;
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? CELLULES                                                ?
+    // ????????????????????????????????????????????????????????????????
+
+    private volatile long lastCellVoltageRequestMs = 0L;
+
+    private static final long CELL_VOLTAGE_REFRESH_MS =
+            5000L;
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? LISTENERS                                               ?
+    // ????????????????????????????????????????????????????????????????
+
+    public void addListener(
+            TelemetryListener listener
+    ) {
+        if (listener != null
+                && !listeners.contains(listener)) {
+
+            listeners.add(listener);
+        }
+    }
+
+
+    public void removeListener(
+            TelemetryListener listener
+    ) {
+        listeners.remove(listener);
+    }
+
+
+    public void resetFailsafeFlags() {
+
+        autoRthFired = false;
+
+        lowBatteryWarned = false;
+
+        criticalLandingEventFired = false;
+    }
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? RESET MESURE ÉNERGÉTIQUE                                ?
+    // ????????????????????????????????????????????????????????????????
+
+    /**
+     * À appeler avant une nouvelle mission réelle.
+     */
+    public void resetEnergyTracking() {
+
+        synchronized (energyLock) {
+
+            consumedEnergyWh = 0.0;
+
+            lastEnergySampleNanos = 0L;
+        }
+    }
+
+
+    public double getConsumedEnergyWh() {
+
+        synchronized (energyLock) {
+
+            return consumedEnergyWh;
+        }
+    }
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? ACCÈS DJI                                               ?
+    // ????????????????????????????????????????????????????????????????
+
+    private Aircraft getAircraft() {
+
+        try {
+
+            Object product =
+                    DJISDKManager
+                            .getInstance()
+                            .getProduct();
+
+            if (product instanceof Aircraft) {
+
+                return (Aircraft) product;
+            }
+
+        } catch (Exception ignored) {
+        }
+
         return null;
     }
 
-    /**
-     * Branche les callbacks SDK. À appeler dans onResume() / onCreate() de l'activité
-     * qui doit surveiller le drone.
-     */
-    public void attach() {
-        if (attached) return;
-        FlightController fc = getFlightController();
-        if (fc == null) return;
 
-        fc.setStateCallback(this::handleState);
-        attached = true;
-    }
+    private FlightController getFlightController() {
 
-    /** À appeler dans onPause()/onDestroy() pour ne pas garder de callback fantôme. */
-    public void detach() {
-        FlightController fc = getFlightController();
-        if (fc != null) {
-            fc.setStateCallback(null);
+        Aircraft aircraft =
+                getAircraft();
+
+        if (aircraft != null) {
+
+            try {
+
+                return aircraft.getFlightController();
+
+            } catch (Exception ignored) {
+            }
         }
-        attached = false;
+
+        return null;
     }
+
+
+    private Battery getBattery() {
+
+        Aircraft aircraft =
+                getAircraft();
+
+        if (aircraft != null) {
+
+            try {
+
+                return aircraft.getBattery();
+
+            } catch (Exception ignored) {
+            }
+        }
+
+        return null;
+    }
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? ATTACH / DETACH                                         ?
+    // ????????????????????????????????????????????????????????????????
+
+    public void attach() {
+        if (!watchdogRunning) {
+            watchdogRunning = true;
+            mainHandler.removeCallbacks(connectionWatchdog);
+            mainHandler.post(connectionWatchdog);
+        }
+
+        ensureFlightControllerBinding();
+        publishConnectionOnlySnapshot();
+    }
+
+
+    public void detach() {
+        watchdogRunning = false;
+        mainHandler.removeCallbacks(connectionWatchdog);
+
+        if (boundFlightController != null) {
+            try {
+                boundFlightController.setStateCallback(null);
+            } catch (Exception ignored) {
+            }
+        }
+
+        boundFlightController = null;
+        attached = false;
+        lastFlightStateCallbackMs = 0L;
+        clearPositionHistory();
+    }
+
 
     public boolean isAttached() {
         return attached;
     }
 
-    private void handleState(FlightControllerState state) {
-        TelemetrySnapshot snap = new TelemetrySnapshot();
-        try {
-            if (state.getAircraftLocation() != null) {
-                snap.altitudeM = (float) state.getAircraftLocation().getAltitude();
-                double lat = state.getAircraftLocation().getLatitude();
-                double lng = state.getAircraftLocation().getLongitude();
-                // Avant l'obtention d'un fix GPS valide, le SDK DJI peut retourner des
-                // valeurs aberrantes (ex : ~4.58E7 au lieu d'une vraie latitude, observé
-                // par d'autres développeurs avant l'acquisition du signal). On vérifie
-                // donc des bornes plausibles plutôt que de se fier uniquement à l'objet
-                // location non-null, qui peut exister avec des coordonnées invalides.
-                boolean plausible = !Double.isNaN(lat) && !Double.isNaN(lng)
-                        && lat >= -90.0 && lat <= 90.0
-                        && lng >= -180.0 && lng <= 180.0
-                        && (lat != 0.0 || lng != 0.0); // (0,0) = quasi-certainement un défaut
-                if (plausible) {
-                    snap.latitude = lat;
-                    snap.longitude = lng;
-                    snap.hasValidPosition = true;
-                }
-            }
-        } catch (Exception ignored) {}
 
-        try { snap.horizontalSpeedMs = (float) Math.sqrt(
-                state.getVelocityX() * state.getVelocityX() +
-                        state.getVelocityY() * state.getVelocityY()); } catch (Exception ignored) {}
-        try { snap.verticalSpeedMs = state.getVelocityZ(); } catch (Exception ignored) {}
-        try { snap.isFlying = state.isFlying(); } catch (Exception ignored) {}
-        try { snap.isGoingHome = state.isGoingHome(); } catch (Exception ignored) {}
-        try { snap.motorsOn = state.areMotorsOn(); } catch (Exception ignored) {}
-        try {
-            snap.gpsSatelliteCount = state.getSatelliteCount();
-            snap.gpsSignalWeak = snap.gpsSatelliteCount >= 0 && snap.gpsSatelliteCount < 6;
-        } catch (Exception ignored) {}
-        try {
-            snap.flightModeString = state.getFlightModeString();
-        } catch (Exception ignored) {}
+    private void ensureFlightControllerBinding() {
+        FlightController current = getFlightController();
 
-        // La batterie passe par un produit différent (BatteryState) sur certains SDK ;
-        // on tente une lecture best-effort, mais ce champ peut rester -1 si indisponible
-        // via ce callback — voir attachBatteryCallback().
-        snap.batteryPercent = lastKnownBatteryPercent;
-
-        evaluateFailsafes(snap);
-
-        mainHandler.post(() -> {
-            for (TelemetryListener l : listeners) {
-                l.onTelemetryUpdate(snap);
-            }
-        });
-    }
-
-    // ─── Batterie (callback séparé, car porté par BatteryState / Aircraft.getBattery()) ──
-
-    private volatile int lastKnownBatteryPercent = -1;
-
-    public void attachBatteryCallback() {
-        try {
-            Object product = DJISDKManager.getInstance().getProduct();
-            if (product instanceof Aircraft) {
-                Aircraft aircraft = (Aircraft) product;
-                if (aircraft.getBattery() != null) {
-                    aircraft.getBattery().setStateCallback(this::handleBatteryState);
-                }
-            }
-        } catch (Exception ignored) {}
-    }
-
-    public void detachBatteryCallback() {
-        try {
-            Object product = DJISDKManager.getInstance().getProduct();
-            if (product instanceof Aircraft) {
-                Aircraft aircraft = (Aircraft) product;
-                if (aircraft.getBattery() != null) {
-                    aircraft.getBattery().setStateCallback(null);
-                }
-            }
-        } catch (Exception ignored) {}
-    }
-
-    private void handleBatteryState(BatteryState batteryState) {
-        try {
-            lastKnownBatteryPercent = batteryState.getChargeRemainingInPercent();
-        } catch (Exception ignored) {}
-    }
-
-    // ─── Failsafes ──────────────────────────────────────────────────────
-
-    private void evaluateFailsafes(TelemetrySnapshot snap) {
-        if (snap.batteryPercent < 0) return; // donnée pas encore disponible
-
-        if (snap.batteryPercent <= FlightSafetyConfig.BATTERY_CRITICAL_PERCENT
-                && !autoRthFired) {
-            autoRthFired = true;
-            String reason = "Batterie critique (" + snap.batteryPercent + "%) — RTH automatique déclenché";
-            triggerAutoRTH(reason);
+        if (current == boundFlightController && current != null && attached) {
             return;
         }
 
-        if (snap.batteryPercent <= FlightSafetyConfig.BATTERY_AUTO_RTH_PERCENT
+        if (boundFlightController != null) {
+            try {
+                boundFlightController.setStateCallback(null);
+            } catch (Exception ignored) {
+            }
+        }
+
+        boundFlightController = current;
+        attached = false;
+        lastFlightStateCallbackMs = 0L;
+        clearPositionHistory();
+
+        if (current != null) {
+            try {
+                current.setStateCallback(this::handleState);
+                attached = true;
+            } catch (Exception ignored) {
+                boundFlightController = null;
+                attached = false;
+            }
+        }
+    }
+
+
+    private ConnectionHealth getCurrentConnectionHealth() {
+        Aircraft aircraft = getAircraft();
+        if (aircraft == null) {
+            return ConnectionHealth.DISCONNECTED;
+        }
+
+        boolean connected;
+        try {
+            connected = aircraft.isConnected();
+        } catch (Exception e) {
+            connected = false;
+        }
+
+        if (!connected) {
+            return ConnectionHealth.DISCONNECTED;
+        }
+
+        if (boundFlightController == null || lastFlightStateCallbackMs <= 0L) {
+            return ConnectionHealth.RECONNECTING;
+        }
+
+        long age = Math.max(0L, System.currentTimeMillis() - lastFlightStateCallbackMs);
+        if (age > TELEMETRY_STALE_MS) {
+            return ConnectionHealth.TELEMETRY_STALE;
+        }
+
+        return ConnectionHealth.CONNECTED;
+    }
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? CONNEXION                                               ?
+    // ????????????????????????????????????????????????????????????????
+
+    private void publishConnectionOnlySnapshot() {
+
+        TelemetrySnapshot snapshot =
+                new TelemetrySnapshot();
+
+        snapshot.connectionOnly = true;
+        fillConnectionInformation(snapshot);
+
+        fillBatteryInformation(snapshot);
+
+        snapshot.connectionHealth = getCurrentConnectionHealth();
+        if (lastFlightStateCallbackMs > 0L) {
+            snapshot.telemetryAgeMs = Math.max(
+                    0L,
+                    System.currentTimeMillis() - lastFlightStateCallbackMs
+            );
+        }
+
+        publish(snapshot);
+    }
+
+
+    private void fillConnectionInformation(
+            TelemetrySnapshot snapshot
+    ) {
+
+        Aircraft aircraft =
+                getAircraft();
+
+        if (aircraft == null) {
+
+            snapshot.droneConnected = false;
+
+            snapshot.remoteControllerConnected = false;
+
+            snapshot.droneModelName = "?";
+
+            return;
+        }
+
+        try {
+
+            snapshot.droneConnected =
+                    aircraft.isConnected();
+
+        } catch (Exception ignored) {
+
+            snapshot.droneConnected = false;
+        }
+
+        try {
+
+            snapshot.droneModelName =
+                    aircraft.getModel() != null
+                            ? String.valueOf(
+                            aircraft.getModel()
+                    )
+                            : "?";
+
+        } catch (Exception ignored) {
+
+            snapshot.droneModelName = "?";
+        }
+
+        try {
+
+            snapshot.remoteControllerConnected =
+                    aircraft.getRemoteController() != null
+                            && aircraft
+                            .getRemoteController()
+                            .isConnected();
+
+        } catch (Exception ignored) {
+
+            snapshot.remoteControllerConnected = false;
+        }
+    }
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? FLIGHT CONTROLLER STATE                                 ?
+    // ????????????????????????????????????????????????????????????????
+
+    private void handleState(
+            FlightControllerState state
+    ) {
+
+        lastFlightStateCallbackMs = System.currentTimeMillis();
+
+        TelemetrySnapshot snapshot =
+                new TelemetrySnapshot();
+
+        snapshot.connectionHealth = ConnectionHealth.CONNECTED;
+        snapshot.telemetryAgeMs = 0L;
+
+        fillConnectionInformation(snapshot);
+
+        fillBatteryInformation(snapshot);
+
+
+        // ?????????????????????????????????????????????
+        // ? HOME POINT
+        // ?????????????????????????????????????????????
+
+        try {
+
+            snapshot.homePointSet =
+                    state.isHomeLocationSet();
+
+        } catch (Exception ignored) {
+
+            snapshot.homePointSet = false;
+        }
+
+        try {
+
+            LocationCoordinate2D home =
+                    state.getHomeLocation();
+
+            if (home != null
+                    && isValidCoordinate(
+                    home.getLatitude(),
+                    home.getLongitude()
+            )) {
+
+                snapshot.homeLatitude =
+                        home.getLatitude();
+
+                snapshot.homeLongitude =
+                        home.getLongitude();
+
+                snapshot.hasValidHomeLocation =
+                        true;
+            }
+
+        } catch (Exception ignored) {
+        }
+
+
+        // ?????????????????????????????????????????????
+        // ? POSITION AIRCRAFT
+        // ?????????????????????????????????????????????
+
+        try {
+
+            if (state.getAircraftLocation() != null) {
+
+                snapshot.altitudeM =
+                        (float) state
+                                .getAircraftLocation()
+                                .getAltitude();
+
+                double latitude =
+                        state
+                                .getAircraftLocation()
+                                .getLatitude();
+
+                double longitude =
+                        state
+                                .getAircraftLocation()
+                                .getLongitude();
+
+                if (isValidCoordinate(
+                        latitude,
+                        longitude
+                )) {
+
+                    snapshot.latitude =
+                            latitude;
+
+                    snapshot.longitude =
+                            longitude;
+
+                    snapshot.hasValidPosition =
+                            true;
+                }
+            }
+
+        } catch (Exception ignored) {
+        }
+
+        recordPositionSample(
+                lastFlightStateCallbackMs,
+                snapshot.latitude,
+                snapshot.longitude,
+                snapshot.altitudeM,
+                snapshot.hasValidPosition
+        );
+
+
+        // ?????????????????????????????????????????????
+        // ? DISTANCE HOME
+        // ?????????????????????????????????????????????
+
+        if (snapshot.hasValidPosition
+                && snapshot.hasValidHomeLocation) {
+
+            snapshot.distanceToHomeM =
+                    distanceMeters(
+                            snapshot.latitude,
+                            snapshot.longitude,
+                            snapshot.homeLatitude,
+                            snapshot.homeLongitude
+                    );
+        }
+
+
+        // ?????????????????????????????????????????????
+        // ? VITESSES
+        // ?????????????????????????????????????????????
+
+        try {
+
+            double vx =
+                    state.getVelocityX();
+
+            double vy =
+                    state.getVelocityY();
+
+            snapshot.horizontalSpeedMs =
+                    (float) Math.sqrt(
+                            vx * vx
+                                    + vy * vy
+                    );
+
+        } catch (Exception ignored) {
+        }
+
+        try {
+
+            snapshot.verticalSpeedMs =
+                    state.getVelocityZ();
+
+        } catch (Exception ignored) {
+        }
+
+
+        // ?????????????????????????????????????????????
+        // ? ÉTAT DE VOL
+        // ?????????????????????????????????????????????
+
+        try {
+
+            snapshot.isFlying =
+                    state.isFlying();
+
+        } catch (Exception ignored) {
+        }
+
+        try {
+
+            snapshot.isGoingHome =
+                    state.isGoingHome();
+
+        } catch (Exception ignored) {
+        }
+
+        try {
+
+            snapshot.motorsOn =
+                    state.areMotorsOn();
+
+        } catch (Exception ignored) {
+        }
+
+        try {
+
+            snapshot.flightModeString =
+                    state.getFlightModeString();
+
+        } catch (Exception ignored) {
+        }
+
+
+        // ?????????????????????????????????????????????
+        // ? GPS
+        // ?????????????????????????????????????????????
+
+        try {
+
+            snapshot.gpsSatelliteCount =
+                    state.getSatelliteCount();
+
+        } catch (Exception ignored) {
+        }
+
+        try {
+
+            GPSSignalLevel gpsLevel =
+                    state.getGPSSignalLevel();
+
+            if (gpsLevel != null) {
+
+                snapshot.gpsSignalLevel =
+                        gpsLevel;
+            }
+
+        } catch (Exception ignored) {
+        }
+
+        snapshot.gpsSignalWeak =
+                isGpsWeak(
+                        snapshot.gpsSignalLevel,
+                        snapshot.gpsSatelliteCount
+                );
+
+
+        // ?????????????????????????????????????????????
+        // ? IMU
+        // ?????????????????????????????????????????????
+
+        try {
+
+            snapshot.imuPreheating =
+                    state.isIMUPreheating();
+
+        } catch (Exception ignored) {
+        }
+
+
+        // ?????????????????????????????????????????????
+        // ? VENT
+        // ?????????????????????????????????????????????
+
+        try {
+
+            FlightWindWarning wind =
+                    state.getFlightWindWarning();
+
+            if (wind != null) {
+
+                snapshot.windWarning =
+                        wind;
+
+                snapshot.windWarningLevel =
+                        windWarningToLevel(wind);
+            }
+
+        } catch (Exception ignored) {
+        }
+
+
+        // ?????????????????????????????????????????????
+        // ? COMPORTEMENT BATTERIE DJI
+        // ?????????????????????????????????????????????
+
+        try {
+
+            BatteryThresholdBehavior behavior =
+                    state.getBatteryThresholdBehavior();
+
+            if (behavior != null) {
+
+                snapshot.batteryThresholdBehavior =
+                        behavior;
+            }
+
+        } catch (Exception ignored) {
+        }
+
+        try {
+
+            snapshot.lowerThanBatteryWarningThreshold =
+                    state.isLowerThanBatteryWarningThreshold();
+
+        } catch (Exception ignored) {
+        }
+
+        try {
+
+            snapshot.lowerThanSeriousBatteryWarningThreshold =
+                    state.isLowerThanSeriousBatteryWarningThreshold();
+
+        } catch (Exception ignored) {
+        }
+
+
+        // ?????????????????????????????????????????????
+        // ? GO HOME ASSESSMENT DJI
+        // ?????????????????????????????????????????????
+
+        try {
+
+            GoHomeAssessment assessment =
+                    state.getGoHomeAssessment();
+
+            if (assessment != null) {
+
+                snapshot.djiBatteryNeededToGoHomePercent =
+                        assessment
+                                .getBatteryPercentageNeededToGoHome();
+
+                snapshot.djiBatteryNeededToLandPercent =
+                        assessment
+                                .getBatteryPercentageNeededToLandFromCurrentHeight();
+
+                snapshot.djiRemainingFlightTimeSec =
+                        assessment
+                                .getRemainingFlightTime();
+
+                snapshot.djiTimeNeededToGoHomeSec =
+                        assessment
+                                .getTimeNeededToGoHome();
+
+                snapshot.djiTimeNeededToLandSec =
+                        assessment
+                                .getTimeNeededToLandFromCurrentHeight();
+
+                snapshot.djiMaxSafeRadiusM =
+                        assessment
+                                .getMaxRadiusAircraftCanFlyAndGoHome();
+
+                SmartRTHState smartRthState =
+                        assessment.getSmartRTHState();
+
+                snapshot.djiAircraftShouldGoHome =
+                        smartRthState == SmartRTHState.COUNTING_DOWN;
+            }
+
+        } catch (Exception ignored) {
+        }
+
+
+        // ?????????????????????????????????????????????
+        // ? SEUIL RTH DYNAMIQUE
+        // ?????????????????????????????????????????????
+
+        snapshot.dynamicRthTriggerPercent =
+                FlightSafetyConfig
+                        .dynamicRthTriggerPercent(
+                                snapshot
+                                        .djiBatteryNeededToGoHomePercent
+                        );
+
+
+        // ?????????????????????????????????????????????
+        // ? FAILSAFES
+        // ?????????????????????????????????????????????
+
+        evaluateFailsafes(snapshot);
+
+        publish(snapshot);
+    }
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? BATTERIE                                                ?
+    // ????????????????????????????????????????????????????????????????
+
+    public void attachBatteryCallback() {
+        batteryMonitoringRequested = true;
+        ensureBatteryBinding();
+    }
+
+
+    public void detachBatteryCallback() {
+        batteryMonitoringRequested = false;
+
+        if (boundBattery != null) {
+            try {
+                boundBattery.setStateCallback(null);
+            } catch (Exception ignored) {
+            }
+        }
+
+        boundBattery = null;
+        lastBatteryStateCallbackMs = 0L;
+    }
+
+
+    private void ensureBatteryBinding() {
+        Battery current = getBattery();
+
+        if (current == boundBattery && current != null) {
+            return;
+        }
+
+        if (boundBattery != null) {
+            try {
+                boundBattery.setStateCallback(null);
+            } catch (Exception ignored) {
+            }
+        }
+
+        boundBattery = current;
+        clearBatteryCache();
+
+        if (current != null) {
+            try {
+                current.setStateCallback(this::handleBatteryState);
+                requestCellVoltagesIfDue(true);
+            } catch (Exception ignored) {
+                boundBattery = null;
+            }
+        }
+    }
+
+
+    private void clearBatteryCache() {
+        lastKnownBatteryPercent = -1;
+        lastRemainingMah = -1;
+        lastFullChargeCapacityMah = -1;
+        lastDesignCapacityMah = -1;
+        lastVoltageMv = -1;
+        lastCurrentMa = 0;
+        lastTemperatureC = Float.NaN;
+        lastLifetimePercent = -1;
+        lastDischargeCount = -1;
+        lastPowerW = 0.0;
+        lastCellVoltagesMv = null;
+        lastBatteryStateCallbackMs = 0L;
+    }
+
+
+    private void handleBatteryState(
+            BatteryState batteryState
+    ) {
+
+        if (batteryState == null) {
+
+            return;
+        }
+
+        lastBatteryStateCallbackMs = System.currentTimeMillis();
+
+
+        // ?????????????????????????????????????????????
+        // ? DONNÉES BATTERIE
+        // ?????????????????????????????????????????????
+
+        try {
+
+            lastKnownBatteryPercent =
+                    batteryState
+                            .getChargeRemainingInPercent();
+
+        } catch (Exception ignored) {
+        }
+
+        try {
+
+            lastRemainingMah =
+                    batteryState
+                            .getChargeRemaining();
+
+        } catch (Exception ignored) {
+        }
+
+        try {
+
+            lastFullChargeCapacityMah =
+                    batteryState
+                            .getFullChargeCapacity();
+
+        } catch (Exception ignored) {
+        }
+
+        try {
+
+            lastDesignCapacityMah =
+                    batteryState
+                            .getDesignCapacity();
+
+        } catch (Exception ignored) {
+        }
+
+        try {
+
+            lastVoltageMv =
+                    batteryState
+                            .getVoltage();
+
+        } catch (Exception ignored) {
+        }
+
+        try {
+
+            lastCurrentMa =
+                    batteryState
+                            .getCurrent();
+
+        } catch (Exception ignored) {
+        }
+
+        try {
+
+            lastTemperatureC =
+                    batteryState
+                            .getTemperature();
+
+        } catch (Exception ignored) {
+        }
+
+        try {
+
+            lastLifetimePercent =
+                    batteryState
+                            .getLifetimeRemaining();
+
+        } catch (Exception ignored) {
+        }
+
+        try {
+
+            lastDischargeCount =
+                    batteryState
+                            .getNumberOfDischarges();
+
+        } catch (Exception ignored) {
+        }
+
+
+        // ?????????????????????????????????????????????
+        // ? PUISSANCE ET ÉNERGIE
+        // ?????????????????????????????????????????????
+
+        updateEnergyMeasurement(
+                lastVoltageMv,
+                lastCurrentMa
+        );
+
+
+        // ?????????????????????????????????????????????
+        // ? CELLULES
+        // ?????????????????????????????????????????????
+
+        requestCellVoltagesIfDue(false);
+    }
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? CALCUL ÉNERGIE                                          ?
+    // ????????????????????????????????????????????????????????????????
+
+    private void updateEnergyMeasurement(
+            int voltageMv,
+            int currentMa
+    ) {
+
+        long now =
+                System.nanoTime();
+
+        double powerW = 0.0;
+
+        if (voltageMv > 0
+                && currentMa < 0) {
+
+            double voltageV =
+                    voltageMv / 1000.0;
+
+            double currentA =
+                    Math.abs(currentMa) / 1000.0;
+
+            powerW =
+                    voltageV * currentA;
+        }
+
+        lastPowerW =
+                powerW;
+
+
+        synchronized (energyLock) {
+
+            if (lastEnergySampleNanos != 0L
+                    && powerW > 0.0) {
+
+                double dtSeconds =
+                        (now - lastEnergySampleNanos)
+                                / 1_000_000_000.0;
+
+                /*
+                 * Si le callback a été interrompu plusieurs secondes,
+                 * on ne veut pas inventer une grosse consommation.
+                 */
+                if (dtSeconds > 0.0
+                        && dtSeconds <= 3.0) {
+
+                    consumedEnergyWh +=
+                            powerW
+                                    * dtSeconds
+                                    / 3600.0;
+                }
+            }
+
+            lastEnergySampleNanos =
+                    now;
+        }
+    }
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? TENSION DES 4 CELLULES                                  ?
+    // ????????????????????????????????????????????????????????????????
+
+    private void requestCellVoltagesIfDue(
+            boolean force
+    ) {
+
+        long now =
+                System.currentTimeMillis();
+
+        if (!force
+                && now - lastCellVoltageRequestMs
+                < CELL_VOLTAGE_REFRESH_MS) {
+
+            return;
+        }
+
+        Battery battery =
+                getBattery();
+
+        if (battery == null) {
+
+            return;
+        }
+
+        lastCellVoltageRequestMs =
+                now;
+
+        try {
+
+            battery.getCellVoltages(
+                    new CommonCallbacks
+                            .CompletionCallbackWith<Integer[]>() {
+
+                        @Override
+                        public void onSuccess(
+                                Integer[] values
+                        ) {
+
+                            if (values != null) {
+
+                                lastCellVoltagesMv =
+                                        values.clone();
+                            }
+                        }
+
+                        @Override
+                        public void onFailure(
+                                DJIError error
+                        ) {
+                            // Pas de crash :
+                            // certaines données peuvent être temporairement indisponibles.
+                        }
+                    }
+            );
+
+        } catch (Exception ignored) {
+        }
+    }
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? COPIE BATTERIE VERS SNAPSHOT                            ?
+    // ????????????????????????????????????????????????????????????????
+
+    private void fillBatteryInformation(
+            TelemetrySnapshot snapshot
+    ) {
+
+        if (lastBatteryStateCallbackMs > 0L) {
+            snapshot.batteryDataAgeMs = Math.max(
+                    0L,
+                    System.currentTimeMillis() - lastBatteryStateCallbackMs
+            );
+            snapshot.hasFreshBatteryData =
+                    snapshot.batteryDataAgeMs <= BATTERY_DATA_STALE_MS;
+        }
+
+        snapshot.batteryPercent =
+                lastKnownBatteryPercent;
+
+        snapshot.batteryRemainingMah =
+                lastRemainingMah;
+
+        snapshot.batteryFullChargeCapacityMah =
+                lastFullChargeCapacityMah;
+
+        snapshot.batteryDesignCapacityMah =
+                lastDesignCapacityMah;
+
+        snapshot.batteryVoltageMv =
+                lastVoltageMv;
+
+        snapshot.batteryCurrentMa =
+                lastCurrentMa;
+
+        snapshot.batteryTemperatureC =
+                lastTemperatureC;
+
+        snapshot.batteryLifetimePercent =
+                lastLifetimePercent;
+
+        snapshot.batteryDischargeCount =
+                lastDischargeCount;
+
+        snapshot.batteryPowerW =
+                lastPowerW;
+
+        snapshot.consumedEnergyWh =
+                getConsumedEnergyWh();
+
+
+        // ?????????????????????????????????????????????
+        // ? SANTÉ CAPACITÉ
+        // ?????????????????????????????????????????????
+
+        snapshot.batteryCapacityHealthPercent =
+                FlightSafetyConfig
+                        .batteryCapacityHealthPercent(
+                                snapshot.batteryFullChargeCapacityMah,
+                                snapshot.batteryDesignCapacityMah
+                        );
+
+
+        // ?????????????????????????????????????????????
+        // ? CELLULES
+        // ?????????????????????????????????????????????
+
+        Integer[] cells =
+                lastCellVoltagesMv;
+
+        if (cells != null
+                && cells.length > 0) {
+
+            snapshot.cellVoltagesMv =
+                    cells.clone();
+
+            int min =
+                    Integer.MAX_VALUE;
+
+            int max =
+                    Integer.MIN_VALUE;
+
+            for (Integer value : cells) {
+
+                if (value == null
+                        || value <= 0) {
+
+                    continue;
+                }
+
+                min =
+                        Math.min(
+                                min,
+                                value
+                        );
+
+                max =
+                        Math.max(
+                                max,
+                                value
+                        );
+            }
+
+            if (min != Integer.MAX_VALUE
+                    && max != Integer.MIN_VALUE) {
+
+                snapshot.minCellVoltageMv =
+                        min;
+
+                snapshot.maxCellVoltageMv =
+                        max;
+
+                snapshot.cellImbalanceMv =
+                        max - min;
+            }
+        }
+    }
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? FAILSAFES                                               ?
+    // ????????????????????????????????????????????????????????????????
+
+    private void evaluateFailsafes(
+            TelemetrySnapshot snapshot
+    ) {
+
+        if (!snapshot.isFlying) {
+
+            return;
+        }
+
+        if (snapshot.batteryPercent < 0) {
+
+            return;
+        }
+
+
+        // ?????????????????????????????????????????????
+        // ? DJI DEMANDE ATTERRISSAGE IMMÉDIAT
+        // ?????????????????????????????????????????????
+
+        if (snapshot.batteryThresholdBehavior
+                == BatteryThresholdBehavior.LAND_IMMEDIATELY) {
+
+            if (!criticalLandingEventFired) {
+
+                criticalLandingEventFired =
+                        true;
+
+                /*
+                 * CRITIQUE :
+                 * on ne force PAS startGoHome ici.
+                 *
+                 * Si le contrôleur DJI considère que seule
+                 * l'énergie d'atterrissage reste disponible,
+                 * DronePlanner ne doit pas combattre sa logique.
+                 */
+                notifyAutoRthResult(
+                        "DJI indique LAND_IMMEDIATELY : "
+                                + "Énergie restante critique. "
+                                + "Ne poursuivez pas la mission."
+                );
+            }
+
+            return;
+        }
+
+
+        // ?????????????????????????????????????????????
+        // ? DÉJÀ EN RTH
+        // ?????????????????????????????????????????????
+
+        if (snapshot.isGoingHome) {
+
+            return;
+        }
+
+
+        // ?????????????????????????????????????????????
+        // ? DÉCISION DYNAMIQUE
+        // ?????????????????????????????????????????????
+
+        boolean djiRequestsGoHome =
+                snapshot.djiAircraftShouldGoHome
+                        || snapshot.batteryThresholdBehavior
+                        == BatteryThresholdBehavior.GO_HOME;
+
+        boolean dynamicReserveReached =
+                snapshot.batteryPercent
+                        <= snapshot.dynamicRthTriggerPercent;
+
+        boolean absoluteCritical =
+                snapshot.batteryPercent
+                        <= FlightSafetyConfig
+                        .BATTERY_CRITICAL_PERCENT;
+
+
+        if ((djiRequestsGoHome
+                || dynamicReserveReached
+                || absoluteCritical)
+                && !autoRthFired) {
+
+            autoRthFired = true;
+
+            String reason = buildDynamicRthReason(snapshot);
+
+            SafetyReturnCause cause;
+            if (absoluteCritical) {
+                cause = SafetyReturnCause.CRITICAL_BATTERY;
+            } else if (djiRequestsGoHome) {
+                cause = SafetyReturnCause.DJI_GO_HOME;
+            } else {
+                cause = SafetyReturnCause.DYNAMIC_RESERVE;
+            }
+
+            notifySafetyReturnRequired(reason, cause);
+            return;
+        }
+
+
+        // ?????????????????????????????????????????????
+        // ? WARNING BATTERIE
+        // ?????????????????????????????????????????????
+
+        if (snapshot.batteryPercent
+                <= FlightSafetyConfig
+                .BATTERY_LOW_WARNING_PERCENT
                 && !lowBatteryWarned) {
-            lowBatteryWarned = true;
-            int pct = snap.batteryPercent;
+
+            lowBatteryWarned =
+                    true;
+
+            int percent =
+                    snapshot.batteryPercent;
+
             mainHandler.post(() -> {
-                for (TelemetryListener l : listeners) {
-                    l.onLowBatteryWarning(pct);
+
+                List<TelemetryListener> copy =
+                        new ArrayList<>(
+                                listeners
+                        );
+
+                for (TelemetryListener listener
+                        : copy) {
+
+                    listener
+                            .onLowBatteryWarning(
+                                    percent
+                            );
                 }
             });
         }
     }
 
-    private void triggerAutoRTH(String reason) {
-        FlightController fc = getFlightController();
-        if (fc != null) {
-            fc.startGoHome(djiError -> {
-                // on ne peut pas faire grand chose de plus ici si ça échoue,
-                // le firmware a ses propres protections batterie critique
-            });
+
+    private String buildDynamicRthReason(
+            TelemetrySnapshot snapshot
+    ) {
+
+        StringBuilder reason =
+                new StringBuilder();
+
+        reason.append(
+                "Retour de sécurité demandé"
+        );
+
+        reason.append(
+                " — batterie "
+        ).append(
+                snapshot.batteryPercent
+        ).append(
+                "%"
+        );
+
+        if (snapshot.djiBatteryNeededToGoHomePercent
+                >= 0) {
+
+            reason.append(
+                    ", DJI estime "
+            ).append(
+                    snapshot
+                            .djiBatteryNeededToGoHomePercent
+            ).append(
+                    "% nécessaires pour rentrer"
+            );
         }
+
+        reason.append(
+                ", seuil DronePlanner "
+        ).append(
+                snapshot.dynamicRthTriggerPercent
+        ).append(
+                "%"
+        );
+
+        if (snapshot.distanceToHomeM >= 0) {
+
+            reason.append(
+                    ", Home à "
+            ).append(
+                    Math.round(
+                            snapshot.distanceToHomeM
+                    )
+            ).append(
+                    " m"
+            );
+        }
+
+        return reason.toString();
+    }
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? RTH                                                     ?
+    // ????????????????????????????????????????????????????????????????
+
+    private void notifySafetyReturnRequired(
+            String reason,
+            SafetyReturnCause cause
+    ) {
         mainHandler.post(() -> {
-            for (TelemetryListener l : listeners) {
-                l.onAutoRTHTriggered(reason);
+            List<TelemetryListener> copy = new ArrayList<>(listeners);
+            for (TelemetryListener listener : copy) {
+                listener.onSafetyReturnRequired(reason, cause);
             }
         });
+    }
+
+
+    private void notifyAutoRthResult(
+            String reason
+    ) {
+
+        mainHandler.post(() -> {
+
+            List<TelemetryListener> copy =
+                    new ArrayList<>(
+                            listeners
+                    );
+
+            for (TelemetryListener listener
+                    : copy) {
+
+                listener
+                        .onAutoRTHTriggered(
+                                reason
+                        );
+            }
+        });
+    }
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? PUBLICATION                                             ?
+    // ????????????????????????????????????????????????????????????????
+
+    private void publish(
+            TelemetrySnapshot snapshot
+    ) {
+
+        mainHandler.post(() -> {
+
+            List<TelemetryListener> copy =
+                    new ArrayList<>(
+                            listeners
+                    );
+
+            for (TelemetryListener listener
+                    : copy) {
+
+                listener
+                        .onTelemetryUpdate(
+                                snapshot
+                        );
+            }
+        });
+    }
+
+
+    // ============================================================
+    // HISTORIQUE GPS POUR GÉORÉFÉRENCEMENT PHOTO
+    // ============================================================
+
+    private void recordPositionSample(long timestampMs, double latitude,
+                                      double longitude, double altitude, boolean valid) {
+        PositionSample sample = new PositionSample(
+                timestampMs, latitude, longitude, altitude, valid
+        );
+        synchronized (positionHistoryLock) {
+            positionHistory.addLast(sample);
+            long minTimestamp = timestampMs - MAX_POSITION_HISTORY_AGE_MS;
+            while (!positionHistory.isEmpty()) {
+                PositionSample first = positionHistory.peekFirst();
+                if (positionHistory.size() <= MAX_POSITION_HISTORY_SAMPLES
+                        && first != null
+                        && first.timestampMs >= minTimestamp) {
+                    break;
+                }
+                positionHistory.removeFirst();
+            }
+        }
+    }
+
+    /** Retourne la position valide la plus proche d'un timestamp, ou null. */
+    public PositionSample getClosestPosition(long timestampMs) {
+        PositionSample best = null;
+        long bestDelta = Long.MAX_VALUE;
+        synchronized (positionHistoryLock) {
+            for (PositionSample sample : positionHistory) {
+                if (sample == null || !sample.valid) {
+                    continue;
+                }
+                long delta = Math.abs(sample.timestampMs - timestampMs);
+                if (delta < bestDelta) {
+                    bestDelta = delta;
+                    best = sample;
+                }
+            }
+        }
+        return best == null ? null : new PositionSample(
+                best.timestampMs, best.latitude, best.longitude, best.altitude, best.valid
+        );
+    }
+
+    public PositionSample getLatestValidPosition() {
+        synchronized (positionHistoryLock) {
+            java.util.Iterator<PositionSample> it = positionHistory.descendingIterator();
+            while (it.hasNext()) {
+                PositionSample sample = it.next();
+                if (sample != null && sample.valid) {
+                    return new PositionSample(
+                            sample.timestampMs, sample.latitude, sample.longitude,
+                            sample.altitude, true
+                    );
+                }
+            }
+        }
+        return null;
+    }
+
+    public void clearPositionHistory() {
+        synchronized (positionHistoryLock) {
+            positionHistory.clear();
+        }
+    }
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? GPS                                                     ?
+    // ????????????????????????????????????????????????????????????????
+
+    private boolean isGpsWeak(
+            GPSSignalLevel level,
+            int satelliteCount
+    ) {
+
+        if (level != null) {
+
+            switch (level) {
+
+                case LEVEL_0:
+                case LEVEL_1:
+                case LEVEL_2:
+                case NONE:
+
+                    return true;
+
+                case LEVEL_3:
+                case LEVEL_4:
+                case LEVEL_5:
+
+                    return satelliteCount >= 0
+                            && satelliteCount
+                            < FlightSafetyConfig
+                            .MIN_GPS_SATELLITES_FOR_MISSION;
+
+                default:
+                    break;
+            }
+        }
+
+        return satelliteCount >= 0
+                && satelliteCount
+                < FlightSafetyConfig
+                .MIN_GPS_SATELLITES_FOR_MISSION;
+    }
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? VENT                                                    ?
+    // ????????????????????????????????????????????????????????????????
+
+    private int windWarningToLevel(
+            FlightWindWarning warning
+    ) {
+
+        if (warning == null) {
+
+            return -1;
+        }
+
+        switch (warning) {
+
+            case LEVEL_0:
+                return 0;
+
+            case LEVEL_1:
+                return 1;
+
+            case LEVEL_2:
+                return 2;
+
+            default:
+                return -1;
+        }
+    }
+
+
+    // ????????????????????????????????????????????????????????????????
+    // ? ? OUTILS COORDONNÉES                                      ?
+    // ????????????????????????????????????????????????????????????????
+
+    private boolean isValidCoordinate(
+            double latitude,
+            double longitude
+    ) {
+
+        return !Double.isNaN(latitude)
+                && !Double.isNaN(longitude)
+                && latitude >= -90.0
+                && latitude <= 90.0
+                && longitude >= -180.0
+                && longitude <= 180.0
+                && (latitude != 0.0
+                || longitude != 0.0);
+    }
+
+
+    /**
+     * Distance géodésique approximative entre deux coordonnées.
+     *
+     * Formule Haversine.
+     */
+    private double distanceMeters(
+            double lat1,
+            double lon1,
+            double lat2,
+            double lon2
+    ) {
+
+        final double earthRadiusM =
+                6_371_000.0;
+
+        double lat1Rad =
+                Math.toRadians(lat1);
+
+        double lat2Rad =
+                Math.toRadians(lat2);
+
+        double deltaLat =
+                Math.toRadians(
+                        lat2 - lat1
+                );
+
+        double deltaLon =
+                Math.toRadians(
+                        lon2 - lon1
+                );
+
+        double a =
+                Math.sin(deltaLat / 2.0)
+                        * Math.sin(deltaLat / 2.0)
+                        + Math.cos(lat1Rad)
+                        * Math.cos(lat2Rad)
+                        * Math.sin(deltaLon / 2.0)
+                        * Math.sin(deltaLon / 2.0);
+
+        double c =
+                2.0
+                        * Math.atan2(
+                        Math.sqrt(a),
+                        Math.sqrt(1.0 - a)
+                );
+
+        return earthRadiusM * c;
     }
 }

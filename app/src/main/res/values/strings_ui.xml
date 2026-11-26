@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dp_drone_connected">Drone : connecté</string>
+    <string name="dp_drone_disconnected">Drone : non connecté</string>
+    <string name="dp_drone_link_active">Liaison DJI active</string>
+    <string name="dp_drone_link_active_model">Liaison DJI active · %1$s</string>
+    <string name="dp_drone_power_hint">Allumez le drone et la télécommande DJI.</string>
+
+    <string name="dp_mode_test_description">Mode TEST : altitude %1$d m, vitesse %2$.1f m/s, overlap/sidelap %3$d %% / %4$d %%. Ce mode sert à valider le système ; les photos ne sont pas destinées à la cartographie. Pour voler à 1–2 m, utilisez le mode MANUEL : une mission automatique ne descend pas sous %5$d m.</string>
+    <string name="dp_mode_production_description">Mode PRODUCTION : paramètres de mission réelle. Validez d’abord un vol TEST et vérifiez l’environnement, le GPS et la batterie.</string>
+    <string name="dp_mode_test_short">Mode TEST : altitude %1$d m, overlap/sidelap %2$d %% / %3$d %%.</string>
+    <string name="dp_mode_production_short">Mode PRODUCTION : paramètres de mission réelle.</string>
+</resources>

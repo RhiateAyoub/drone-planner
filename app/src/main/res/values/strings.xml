@@ -1,3 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">DronePlanner PFA</string>
+
+    <string name="app_name">DronePlanner</string>
+
+    <!-- Sécurité mission -->
+    <string name="mission_energy_policy_summary">
+        Planification basée sur le Home Point, la batterie réelle, la température,
+        le vent, la réserve protégée et le temps photo.
+    </string>
+
+    <!-- Galerie -->
+    <string name="mission_view_photos">Voir les photos</string>
+
+    <string name="mission_photos_disabled_during_mission">
+        Galerie indisponible pendant une mission.
+    </string>
+
+    <string name="mission_photos_phase2_pending">
+        Galerie prête pour la phase suivante. Aucun accès média DJI n\'est encore lancé.
+    </string>
+
+    <!-- Splash -->
+    <string name="splash_subtitle">Planification de missions</string>
+    <string name="splash_developed_by">Développé par</string>
+    <string name="morocco_flying_labs_logo">Morocco Flying Labs</string>
+
+    <!-- FPV -->
+    <string name="mission_fpv_title">Flux vidéo caméra</string>
+
+    <string name="mission_fpv_subtitle">
+        Aperçu FPV DJI en direct. Cette fonction ne lance pas un enregistrement vidéo.
+    </string>
+
+    <string name="mission_fpv_placeholder">
+        Flux vidéo DJI
+    </string>
+
+    <string name="mission_fpv_off">
+        Vidéo désactivée
+    </string>
+
+    <string name="mission_fpv_enable">
+        Activer le flux vidéo
+    </string>
+
+    <string name="mission_fpv_disable">
+        Désactiver le flux vidéo
+    </string>
+
+    <string name="mission_fpv_safety_note">
+        Le FPV est indépendant de la mission et des prises de photos. La télécommande DJI reste prioritaire.
+    </string>
+
 </resources>

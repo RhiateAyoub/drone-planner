@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="dp_screen_padding">14dp</dimen>
+    <dimen name="dp_card_radius">18dp</dimen>
+    <dimen name="dp_card_padding">16dp</dimen>
+    <dimen name="dp_card_gap">12dp</dimen>
+    <dimen name="dp_button_height">52dp</dimen>
+    <dimen name="dp_button_radius">16dp</dimen>
+    <dimen name="dp_button_icon_size">26dp</dimen>
+    <dimen name="dp_button_icon_padding">8dp</dimen>
+    <dimen name="dp_icon_slot">42dp</dimen>
+    <dimen name="dp_icon_size">26dp</dimen>
+    <dimen name="dp_icon_large">30dp</dimen>
+    <dimen name="dp_text_screen_title">20sp</dimen>
+    <dimen name="dp_text_section_title">16sp</dimen>
+    <dimen name="dp_text_body">14sp</dimen>
+    <dimen name="dp_text_secondary">12sp</dimen>
+    <dimen name="dp_text_telemetry_value">18sp</dimen>
+    <dimen name="dp_modern_map_height">330dp</dimen>
+    <dimen name="dp_modern_fpv_height">190dp</dimen>
+</resources>
